@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+@theme {
+  --color-phoenix-bg: #0a0a0a;
+  --color-phoenix-card: #121215;
+  --color-phoenix-card-hover: #18181f;
+  --color-phoenix-border: #23232a;
+  --color-phoenix-border-bright: #3a3a44;
+  --color-phoenix-orange: #ff5500;
+  --color-phoenix-orange-light: #ff7722;
+  --color-phoenix-red: #ff2200;
+  --color-phoenix-crimson: #a00b00;
+  --color-phoenix-gold: #ffaa00;
+  --color-phoenix-cyan: #00e5ff;
+
+  --font-orbitron: var(--font-orbitron), sans-serif;
+  --font-rajdhani: var(--font-rajdhani), sans-serif;
+}
+
+:root {
+  --background: #0a0a0a;
+  --foreground: #f3f4f6;
+}
+
+html {
+  background-color: #07070b;
+}
+
+body {
+  background-color: transparent;
+  color: var(--foreground);
+  font-family: var(--font-rajdhani), sans-serif;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+/* Typography Utility Classes */
+.font-display {
+  font-family: var(--font-orbitron), sans-serif;
+}
+
+.font-body {
+  font-family: var(--font-rajdhani), sans-serif;
+}
+
+/* Fiery Neon Glow Effects */
+.neon-glow-orange {
+  box-shadow: 0 0 25px rgba(255, 85, 0, 0.4), 0 0 50px rgba(255, 34, 0, 0.2);
+}
+
+.neon-glow-orange-lg {
+  box-shadow: 0 0 35px rgba(255, 85, 0, 0.55), 0 0 70px rgba(255, 34, 0, 0.3);
+}
+
+.neon-glow-cyan {
+  box-shadow: 0 0 25px rgba(0, 229, 255, 0.4), 0 0 50px rgba(0, 150, 255, 0.2);
+}
+
+.neon-border-orange {
+  border-color: rgba(255, 85, 0, 0.6);
+  box-shadow: 0 0 15px rgba(255, 85, 0, 0.3);
+}
+
+.neon-text-orange {
+  text-shadow: 0 0 12px rgba(255, 85, 0, 0.75), 0 0 25px rgba(255, 34, 0, 0.45);
+}
+
+.neon-text-red {
+  text-shadow: 0 0 12px rgba(255, 34, 0, 0.75), 0 0 25px rgba(160, 11, 0, 0.45);
+}
+
+.neon-text-cyan {
+  text-shadow: 0 0 12px rgba(0, 229, 255, 0.75), 0 0 25px rgba(0, 150, 255, 0.45);
+}
+
+/* Glassmorphic Panels */
+.glass-panel {
+  background: rgba(18, 18, 21, 0.75);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glass-panel-glow {
+  background: rgba(18, 18, 21, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 85, 0, 0.35);
+  box-shadow: 0 0 30px rgba(255, 85, 0, 0.15);
+}
+
+/* Cybernetic Grid Background */
+.cyber-grid-bg {
+  background-image: 
+    linear-gradient(to right, rgba(255, 85, 0, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 85, 0, 0.05) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Radial Glow Gradient */
+.radial-fiery-glow {
+  background: radial-gradient(circle at 50% 20%, rgba(255, 85, 0, 0.18) 0%, rgba(255, 34, 0, 0.05) 45%, transparent 70%);
+}
+
+/* Smooth Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0a0a0a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #262626;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ff5500;
+}
+
+/* Hide scrollbars for carousel tracks */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* =========================================================================
+   STADIUM FLOODLIGHTS & TACTICAL PITCH ANIMATIONS
+   ========================================================================= */
+@keyframes floodlightSweep1 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate(110px, 70px) scale(1.15);
+    opacity: 0.55;
+  }
+}
+
+@keyframes floodlightSweep2 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translate(-90px, -50px) scale(1.18);
+    opacity: 0.48;
+  }
+}
+
+@keyframes floodlightSweep3 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate(-70px, 60px) scale(1.1);
+    opacity: 0.42;
+  }
+}
+
+@keyframes floodlightSweep4 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+    opacity: 0.18;
+  }
+  50% {
+    transform: translate(50px, -60px) scale(1.12);
+    opacity: 0.32;
+  }
+}
+
+@keyframes pitchPan {
+  0% {
+    transform: translate(0px, 0px);
+  }
+  50% {
+    transform: translate(-35px, -25px);
+  }
+  100% {
+    transform: translate(0px, 0px);
+  }
+}
+
+.animate-arena-floodlight-1 {
+  animation: floodlightSweep1 16s ease-in-out infinite;
+}
+
+.animate-arena-floodlight-2 {
+  animation: floodlightSweep2 20s ease-in-out infinite;
+}
+
+.animate-arena-floodlight-3 {
+  animation: floodlightSweep3 18s ease-in-out infinite;
+}
+
+.animate-arena-floodlight-4 {
+  animation: floodlightSweep4 22s ease-in-out infinite;
+}
+
+.animate-arena-pitch-pan {
+  animation: pitchPan 30s ease-in-out infinite;
+}
+

@@ -1,0 +1,96 @@
+"""
+Pydantic Schemas for Tournament Validation and Serialization.
+=============================================================
+Validates tournament creation/updates and structures tournament list/detail responses.
+"""
+
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, Field, ConfigDict
+from app.models.tournament import GameType, TournamentStatus, TournamentFormat, KnockoutFormat
+
+
+class TournamentBase(BaseModel):
+    title: str = Field(..., min_length=3, max_length=150, description="Tournament title", examples=["Phoenix Champions Cup Season 1"])
+    game_type: GameType = Field(..., description="Esports game type: 'FC' (EA Sports FC) or 'PES' (eFootball PES)")
+    format_type: TournamentFormat = Field(
+        default=TournamentFormat.KNOCKOUT,
+        description="Tournament format: 'Round Robin', 'Group Stage', or 'Knockout'",
+    )
+    requires_squad_registration: bool = Field(
+        default=False,
+        description="Whether competitors must submit up to 25 squad players",
+    )
+    knockout_format: KnockoutFormat = Field(
+        default=KnockoutFormat.SINGLE_MATCH,
+        description="Knockout format: 'SINGLE_MATCH' or 'HOME_AWAY'",
+    )
+    is_auction: bool = Field(
+        default=False,
+        description="Whether this tournament utilizes real-time IPL-style auction drafting",
+    )
+    default_purse: float = Field(
+        default=100.0,
+        ge=0.0,
+        description="Default franchise purse balance in Crores (Cr)",
+    )
+    entry_fee: int = Field(default=0, ge=0, description="Entry fee in integer currency units (0 for free tournament, >0 for paid)")
+    prize_pool: float = Field(default=0.0, ge=0.0, description="Total prize pool value")
+    start_date: datetime = Field(..., description="Scheduled start timestamp (UTC or ISO 8601)")
+
+
+class TournamentCreate(TournamentBase):
+    """
+    Schema for POST /api/tournaments/ (Admin only)
+    """
+    pass
+
+
+class TournamentUpdate(BaseModel):
+    """
+    Schema for partial tournament updates
+    """
+    title: Optional[str] = Field(None, min_length=3, max_length=150)
+    game_type: Optional[GameType] = None
+    format_type: Optional[TournamentFormat] = None
+    requires_squad_registration: Optional[bool] = None
+    knockout_format: Optional[KnockoutFormat] = None
+    is_auction: Optional[bool] = None
+    default_purse: Optional[float] = Field(None, ge=0.0)
+    entry_fee: Optional[int] = Field(None, ge=0)
+    prize_pool: Optional[float] = Field(None, ge=0.0)
+    start_date: Optional[datetime] = None
+    status: Optional[TournamentStatus] = None
+
+
+class TournamentResponse(TournamentBase):
+    """
+    Schema for outgoing tournament responses.
+    Includes database identifiers, lifecycle status, creation timestamp,
+    and computed registration counter.
+    """
+    id: int
+    status: TournamentStatus
+    created_at: datetime
+    registered_players_count: int = Field(default=0, description="Total number of registered competitors")
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TournamentSummary(BaseModel):
+    """
+    Concise tournament info embedded inside Registration responses.
+    """
+    id: int
+    title: str
+    game_type: GameType
+    format_type: TournamentFormat
+    requires_squad_registration: bool = False
+    knockout_format: KnockoutFormat = KnockoutFormat.SINGLE_MATCH
+    is_auction: bool = False
+    default_purse: float = 100.0
+    entry_fee: int
+    status: TournamentStatus
+    start_date: datetime
+
+    model_config = ConfigDict(from_attributes=True)

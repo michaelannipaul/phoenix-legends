@@ -1,0 +1,482 @@
+export type GameType = "FC" | "PES";
+export type TournamentStatus = "upcoming" | "ongoing" | "completed";
+export type PaymentStatus = "free" | "pending" | "completed" | "refunded";
+export type UserRole = "player" | "executive" | "admin";
+export type TournamentFormat = "Round Robin" | "Group Stage" | "Knockout";
+export type KnockoutFormat = "SINGLE_MATCH" | "HOME_AWAY";
+
+export interface User {
+  id: number;
+  name?: string | null;
+  username: string;
+  email: string;
+  whatsapp_number?: string | null;
+  whatsapp?: string | null;
+  game_id?: string | null;
+  role: UserRole;
+  is_verified?: boolean;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export type AuctionTier = "COMMON" | "EPIC" | "LEGENDARY" | "SURPRISE";
+export type AuctionStatus = "PENDING" | "IN_AUCTION" | "SOLD" | "UNSOLD";
+
+export interface Tournament {
+  id: number;
+  title: string;
+  game_type: GameType;
+  format_type?: TournamentFormat;
+  requires_squad_registration?: boolean;
+  knockout_format?: KnockoutFormat | null;
+  is_auction?: boolean;
+  default_purse?: number;
+  entry_fee: number;
+  prize_pool: number;
+  start_date: string;
+  status: TournamentStatus;
+  created_at?: string;
+  registered_players_count: number;
+  max_players?: number;
+  format?: string;
+  banner_url?: string;
+}
+
+export interface Registration {
+  id: number;
+  user_id: number;
+  tournament_id: number;
+  payment_status: PaymentStatus;
+  registration_date: string;
+  player_name?: string | null;
+  game_id?: string | null;
+  game_name?: string | null;
+  contact_number?: string | null;
+  is_confirmed?: boolean;
+  auction_tier?: AuctionTier | null;
+  base_price?: number;
+  sold_to_franchise_id?: number | null;
+  sold_price?: number | null;
+  auction_status?: AuctionStatus;
+  ovr_rating?: number;
+  display_player_name?: string | null;
+  display_game_id?: string | null;
+  display_game_name?: string | null;
+  display_contact_number?: string | null;
+  user?: {
+    id: number;
+    name?: string | null;
+    username: string;
+    game_id?: string | null;
+    whatsapp_number?: string | null;
+    role: UserRole;
+  };
+  tournament?: {
+    id: number;
+    title: string;
+    game_type: GameType;
+    format_type?: TournamentFormat;
+    entry_fee: number;
+    status: TournamentStatus;
+    start_date: string;
+    is_auction?: boolean;
+  };
+}
+
+export interface AuctionFranchise {
+  id: number;
+  tournament_id: number;
+  team_name: string;
+  team_short_code: string;
+  team_logo_url?: string | null;
+  purse_balance: number;
+  initial_purse: number;
+  owner_id?: number | null;
+  owner_name?: string | null;
+  owner_username?: string | null;
+  players_count?: number;
+  created_at?: string;
+}
+
+export interface AuctionPlayer {
+  id: number;
+  user_id: number;
+  tournament_id: number;
+  player_name: string;
+  name?: string | null;
+  full_name?: string | null;
+  game_id: string;
+  game_name?: string | null;
+  contact_number?: string | null;
+  auction_tier?: AuctionTier | null;
+  base_price: number;
+  sold_to_franchise_id?: number | null;
+  sold_to_franchise_name?: string | null;
+  sold_to_franchise_code?: string | null;
+  sold_price?: number | null;
+  auction_status: AuctionStatus;
+  ovr_rating?: number;
+}
+
+export interface AuctionRoomState {
+  tournament_id: number;
+  tournament_title: string;
+  is_auction: boolean;
+  status: string;
+  current_player?: AuctionPlayer | null;
+  current_bid: number;
+  next_bid: number;
+  highest_bidder_franchise?: {
+    id: number;
+    team_name: string;
+    team_short_code: string;
+    team_logo_url?: string | null;
+    owner_id?: number | null;
+    purse_balance?: number;
+  } | null;
+  timer_seconds: number;
+  spectator_count: number;
+  franchises: AuctionFranchise[];
+  bid_history: Array<{
+    amount: number;
+    franchise_id: number;
+    team_name: string;
+    team_short_code: string;
+    timestamp: string;
+  }>;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface LoginPayload {
+  username_or_email?: string;
+  email_or_whatsapp?: string;
+  email?: string;
+  whatsapp?: string;
+  password: string;
+}
+
+export interface SignupPayload {
+  name: string;
+  email: string;
+  whatsapp: string;
+  game_id: string;
+  password: string;
+  secret_role_code?: string;
+  role?: UserRole;
+}
+
+export interface ChatMessage {
+  id: string;
+  user_id: string;
+  username: string;
+  role: string;
+  game_id?: string;
+  message: string;
+  timestamp: string;
+}
+
+export interface SignupResponse {
+  message: string;
+  email: string;
+  user_id: number;
+  is_verified: boolean;
+  user?: User;
+}
+
+export interface VerifyOtpPayload {
+  email: string;
+  otp: string;
+}
+
+export interface VerifyOtpResponse {
+  message: string;
+  email: string;
+  is_verified: boolean;
+}
+
+export interface RegisterPayload {
+  username?: string;
+  name?: string;
+  email: string;
+  password: string;
+  game_id: string;
+  whatsapp?: string;
+  role?: UserRole;
+}
+
+export interface MatchHistoryItem {
+  id: string;
+  tournament_title: string;
+  game_type: GameType;
+  opponent_name: string;
+  opponent_game_id: string;
+  round: string;
+  score: string;
+  result: "WIN" | "LOSS" | "DRAW";
+  date: string;
+}
+
+export interface MatchFixture {
+  id: number;
+  tournament_id: number;
+  player1_id?: number | null;
+  player2_id?: number | null;
+  stage: string;
+  next_match_id?: number | null;
+  match_report?: string | null;
+  player1_score: number;
+  player2_score: number;
+  verified_winner_id?: number | null;
+  is_completed: boolean;
+  created_at: string;
+  updated_at: string;
+  player1?: {
+    id: number;
+    username: string;
+    name?: string | null;
+    game_id?: string | null;
+  };
+  player2?: {
+    id: number;
+    username: string;
+    name?: string | null;
+    game_id?: string | null;
+  };
+  verified_winner?: {
+    id: number;
+    username: string;
+    name?: string | null;
+  };
+}
+
+export interface Announcement {
+  id: number;
+  message: string;
+  message_text?: string;
+  admin_id: number;
+  tournament_id?: number | null;
+  timestamp: string;
+  created_at?: string;
+  admin?: {
+    id: number;
+    username: string;
+    name?: string | null;
+  };
+}
+
+export interface StandingRow {
+  player_id: number;
+  username: string;
+  name?: string | null;
+  display_name?: string | null;
+  displayName?: string | null;
+  player_name?: string | null;
+  fullName?: string | null;
+  game_id?: string | null;
+  stage: string;
+  // Core tournament specification columns
+  MP: number;
+  W: number;
+  D: number;
+  L: number;
+  GF: number;
+  GA: number;
+  GD: number;
+  Pts: number;
+  // Lowercase compatibility aliases
+  played?: number;
+  won?: number;
+  drawn?: number;
+  lost?: number;
+  goals_for?: number;
+  goals_against?: number;
+  goal_difference?: number;
+  points?: number;
+}
+
+export interface TournamentStandings {
+  tournament_id: number;
+  format_type: string;
+  standings: StandingRow[];
+  groups: Record<string, StandingRow[]>;
+}
+
+export interface TournamentCreatePayload {
+  title: string;
+  game_type: GameType;
+  format_type: TournamentFormat;
+  requires_squad_registration?: boolean;
+  knockout_format?: KnockoutFormat | null;
+  is_auction?: boolean;
+  default_purse?: number;
+  entry_fee: number;
+  prize_pool: number;
+  start_date: string;
+}
+
+export interface MatchScoreUpdatePayload {
+  player1_score: number;
+  player2_score: number;
+  is_completed?: boolean;
+  verified_winner_id?: number | null;
+  stage?: string;
+}
+
+export interface SquadPlayer {
+  id: number;
+  squad_id: number;
+  player_name: string;
+  position?: string | null;
+  shirt_number?: number | null;
+  created_at?: string;
+}
+
+export interface TournamentSquad {
+  id: number;
+  tournament_id: number;
+  user_id: number;
+  squad_name?: string | null;
+  created_at?: string;
+  players: SquadPlayer[];
+  user?: {
+    id: number;
+    username: string;
+    name?: string | null;
+    game_id?: string | null;
+  };
+}
+
+export type MatchEventType = "GOAL" | "YELLOW_CARD" | "RED_CARD";
+
+export interface MatchEvent {
+  id: number;
+  match_id: number;
+  tournament_id: number;
+  squad_player_id?: number | null;
+  event_type: MatchEventType;
+  minute?: number | null;
+  created_at?: string;
+  squad_player?: SquadPlayer | null;
+}
+
+export interface MatchEventInput {
+  squad_player_id?: number | null;
+  event_type: MatchEventType;
+  minute?: number | null;
+}
+
+export interface OfficialMatchResultPayload {
+  player1_score: number;
+  player2_score: number;
+  events: MatchEventInput[];
+}
+
+export interface PlayerStatItem {
+  squad_player_id: number;
+  player_name: string;
+  count: number;
+  user_id?: number | null;
+  username?: string | null;
+  competitor_name?: string | null;
+  squad_name?: string | null;
+}
+
+export interface TournamentStats {
+  tournament_id: number;
+  top_scorers: PlayerStatItem[];
+  most_yellow_cards: PlayerStatItem[];
+  most_red_cards: PlayerStatItem[];
+}
+
+export interface MatchSheet {
+  match: MatchFixture;
+  home_squad: TournamentSquad | null;
+  away_squad: TournamentSquad | null;
+  events: MatchEvent[];
+}
+
+export interface TournamentOneClickRegisterPayload {
+  name?: string;
+  game_id?: string;
+  game_name?: string;
+  whatsapp?: string;
+  whatsapp_number?: string;
+  is_available_to_play?: boolean;
+  squad_players?: string[];
+  squad_name?: string;
+  ovr_rating?: number;
+}
+
+export interface TournamentRegistrationPayload {
+  name: string;
+  game_id: string;
+  game_name: string;
+  whatsapp_number?: string;
+  is_available_to_play: boolean;
+  squad_players?: string[];
+  squad_name?: string;
+  ovr_rating: number;
+}
+
+export interface RosterCompetitor {
+  slot_number: number;
+  registration_id: number;
+  user_id: number;
+  player_name: string;
+  game_id: string;
+  game_name: string;
+  contact_number?: string | null;
+  is_confirmed: boolean;
+  ovr_rating?: number;
+  payment_status: PaymentStatus;
+  registration_date: string;
+  account_username?: string | null;
+  account_email?: string | null;
+}
+
+export interface RosterDocument {
+  document_id: string;
+  federation: string;
+  document_title: string;
+  classification: string;
+  generated_at: string;
+  tournament: {
+    id: number;
+    title: string;
+    game_type: GameType;
+    format_type?: TournamentFormat;
+    entry_fee: number;
+    prize_pool: number;
+    start_date: string;
+    status: TournamentStatus;
+  };
+  stats: {
+    total_registered: number;
+    confirmed_available: number;
+    free_entries: number;
+    paid_entries: number;
+    pending_entries: number;
+  };
+  competitors: RosterCompetitor[];
+}
+
+export interface PlatformStats {
+  id: number;
+  total_prize_money: number;
+  active_competitors: number;
+  tournaments_hosted: number;
+  updated_at?: string;
+}
+
+export interface PlatformStatsUpdatePayload {
+  total_prize_money?: number;
+  active_competitors?: number;
+  tournaments_hosted?: number;
+}
+
+

@@ -1,0 +1,565 @@
+"""
+Real-Time Chat WebSocket Endpoint and Connection Manager.
+=========================================================
+Endpoints:
+  - WebSocket /api/chat/ws/{user_id} : Real-time bidirectional chat stream.
+  - GET       /api/chat/messages     : Returns recent message history.
+  - GET       /api/chat/stats        : Returns online connection count.
+"""
+
+from typing import Dict, List, Set, Any, Optional
+from datetime import datetime, timezone
+from collections import deque
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.db.session import SessionLocal, get_db
+from app.core.config import settings
+from app.core.security import decode_access_token
+from app.api.deps import require_admin, get_optional_current_user, get_current_user
+from app.models.user import User, UserRole
+from app.models.support_ticket import SupportTicket
+from app.schemas.support_ticket import (
+    ChatAskPayload,
+    ChatAskResponse,
+    SupportTicketResponse,
+    SupportTicketUpdate,
+)
+
+try:
+    import google.generativeai as genai
+except ImportError:
+    genai = None
+
+logger = logging.getLogger("chat")
+
+router = APIRouter(prefix="/chat", tags=["Real-Time Chat & AI Support"])
+
+
+class ConnectionManager:
+    """
+    Manages in-memory WebSocket connections and broadcasts messages.
+    """
+    def __init__(self, max_history: int = 50):
+        # Maps user_id -> set of active WebSockets (supports multiple tabs)
+        self.user_connections: Dict[str, Set[WebSocket]] = {}
+        # Flat list of all active WebSockets for quick broadcasting
+        self.all_connections: Set[WebSocket] = set()
+        # In-memory circular buffer for recent messages
+        self.history: deque = deque(maxlen=max_history)
+
+    async def connect(self, websocket: WebSocket, user_id: str):
+        await websocket.accept()
+        self.all_connections.add(websocket)
+        if user_id not in self.user_connections:
+            self.user_connections[user_id] = set()
+        self.user_connections[user_id].add(websocket)
+        logger.info(f"WebSocket client connected: user_id={user_id}. Total active: {len(self.all_connections)}")
+
+    def disconnect(self, websocket: WebSocket, user_id: str):
+        self.all_connections.discard(websocket)
+        if user_id in self.user_connections:
+            self.user_connections[user_id].discard(websocket)
+            if not self.user_connections[user_id]:
+                del self.user_connections[user_id]
+        logger.info(f"WebSocket client disconnected: user_id={user_id}. Total active: {len(self.all_connections)}")
+
+    async def broadcast(self, message: Dict[str, Any]):
+        """
+        Broadcasts message JSON to all connected clients.
+        """
+        # Append to in-memory history
+        self.history.append(message)
+
+        dead_connections = []
+        for connection in list(self.all_connections):
+            try:
+                await connection.send_json(message)
+            except Exception as e:
+                logger.warning(f"Failed to send to client: {e}")
+                dead_connections.append(connection)
+
+        # Cleanup dead sockets
+        for dead_conn in dead_connections:
+            self.all_connections.discard(dead_conn)
+            for uid, sockets in list(self.user_connections.items()):
+                sockets.discard(dead_conn)
+                if not sockets:
+                    del self.user_connections[uid]
+
+    async def send_personal_message(self, message: Dict[str, Any], websocket: WebSocket):
+        try:
+            await websocket.send_json(message)
+        except Exception as e:
+            logger.warning(f"Failed to send personal message: {e}")
+
+    def get_history(self) -> List[Dict[str, Any]]:
+        return list(self.history)
+
+    @property
+    def active_count(self) -> int:
+        return len(self.all_connections)
+
+
+manager = ConnectionManager(max_history=60)
+
+
+def resolve_user_profile(user_id_str: str, token: Optional[str] = None) -> Dict[str, str]:
+    """
+    Looks up username and role in the database if user_id is numeric and verified via valid JWT token.
+    Without a verified token matching the claimed user_id, identity strictly falls back to safe Spectator.
+    """
+    default_name = f"Spectator #{user_id_str[-4:] if len(user_id_str) >= 4 else user_id_str}"
+    default_role = "player"
+
+    try:
+        claimed_id = int(user_id_str)
+        # Verify caller identity against signed JWT
+        if token:
+            payload = decode_access_token(token)
+            if payload:
+                token_uid = payload.get("sub") or payload.get("id")
+                if token_uid and int(token_uid) == claimed_id:
+                    with SessionLocal() as db:
+                        user = db.query(User).filter(User.id == claimed_id).first()
+                        if user and user.is_active:
+                            name = user.name or user.username or user.email.split("@")[0]
+                            role = user.role.value if hasattr(user.role, "value") else str(user.role)
+                            return {
+                                "username": name,
+                                "role": role,
+                                "game_id": user.game_id or "Competitor",
+                            }
+    except ValueError:
+        if user_id_str.startswith("guest") or user_id_str.startswith("spectator"):
+            return {
+                "username": f"Spectator {user_id_str[-4:]}",
+                "role": "player",
+                "game_id": "Spectator",
+            }
+    except Exception as e:
+        logger.error(f"Error resolving user profile: {e}")
+
+    return {
+        "username": default_name,
+        "role": default_role,
+        "game_id": "Competitor",
+    }
+
+
+@router.websocket("/ws/{user_id}")
+async def chat_websocket_endpoint(
+    websocket: WebSocket,
+    user_id: str,
+    token: str = Query(...),
+):
+    """
+    WebSocket endpoint for real-time global esports chat.
+    Path: /api/chat/ws/{user_id}?token={jwt_token}
+    Mandatory authentication: JWT must be verified before websocket acceptance.
+    """
+    # 1. Reject immediately if token is missing or blank
+    if not token or not token.strip():
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication token is required")
+        return
+
+    # 2. Cryptographic JWT verification prior to websocket.accept()
+    payload = decode_access_token(token.strip())
+    if not payload:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired authentication token")
+        return
+
+    # 3. Verify user in database
+    token_uid = payload.get("sub") or payload.get("id")
+    if not token_uid:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token claims")
+        return
+
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == int(token_uid)).first()
+        if not user or not user.is_active:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="User account is inactive or not found")
+            return
+
+        verified_name = user.name or user.username or user.email.split("@")[0]
+        verified_role = user.role.value if hasattr(user.role, "value") else str(user.role)
+        verified_game_id = user.game_id or "Competitor"
+
+    profile = {
+        "username": verified_name,
+        "role": verified_role,
+        "game_id": verified_game_id,
+    }
+
+    # 4. Accept connection only after successful verification
+    await manager.connect(websocket, str(token_uid))
+
+    # Send initial history to the newly connected client
+    try:
+        await manager.send_personal_message(
+            {
+                "type": "init",
+                "user_id": user_id,
+                "username": profile["username"],
+                "role": profile["role"],
+                "game_id": profile["game_id"],
+                "history": manager.get_history(),
+                "online_count": manager.active_count,
+            },
+            websocket,
+        )
+    except Exception as e:
+        logger.error(f"Error sending init payload: {e}")
+
+    # Rate limiter tracking: max 5 messages per 1.0 second window
+    msg_timestamps = deque()
+    MAX_MSGS_PER_SEC = 5
+    WINDOW_SECONDS = 1.0
+
+    try:
+        while True:
+            raw_data = await websocket.receive_text()
+            if not raw_data:
+                continue
+
+            now = time.monotonic()
+            # Evict timestamps outside the 1.0s window
+            while msg_timestamps and (now - msg_timestamps[0]) > WINDOW_SECONDS:
+                msg_timestamps.popleft()
+
+            # Disconnect if client spams more than 5 messages per second
+            if len(msg_timestamps) >= MAX_MSGS_PER_SEC:
+                logger.warning(
+                    f"Rate limit exceeded: user_id={user_id} spammed > 5 msgs/sec. Disconnecting."
+                )
+                try:
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Rate limit exceeded (max 5 messages per second). Disconnecting.",
+                    })
+                    await websocket.close(code=1008, reason="Rate limit exceeded")
+                except Exception:
+                    pass
+                manager.disconnect(websocket, user_id)
+                break
+
+            msg_timestamps.append(now)
+
+            # Locked to verified server-side profile identity
+            msg_text = ""
+            msg_username = profile["username"]
+            msg_role = profile["role"]
+            msg_game_id = profile["game_id"]
+
+            try:
+                parsed = json.loads(raw_data)
+                if isinstance(parsed, dict):
+                    msg_text = parsed.get("message") or parsed.get("text") or ""
+                    # Allow non-elevated players to use their display name, but NEVER upgrade role
+                    if parsed.get("username") and profile["role"] == "player":
+                        custom_handle = str(parsed.get("username")).strip()
+                        # Prevent spoofing official staff badges in nickname string
+                        if custom_handle and not any(k in custom_handle.lower() for k in ["admin", "executive", "moderator", "phoenix staff", "founder"]):
+                            msg_username = custom_handle[:30]
+                else:
+                    msg_text = str(parsed)
+            except Exception:
+                msg_text = raw_data
+
+            msg_text = msg_text.strip()
+            if not msg_text:
+                continue
+
+            # Limit message length for sanity and security
+            if len(msg_text) > 500:
+                msg_text = msg_text[:500]
+
+            chat_payload = {
+                "type": "message",
+                "id": str(uuid.uuid4()),
+                "user_id": str(user_id),
+                "username": msg_username,
+                "role": msg_role,
+                "game_id": msg_game_id,
+                "message": msg_text,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+            await manager.broadcast(chat_payload)
+
+    except WebSocketDisconnect:
+        manager.disconnect(websocket, user_id)
+    except Exception as e:
+        logger.warning(f"WebSocket connection error for user_id={user_id}: {e}")
+        manager.disconnect(websocket, user_id)
+
+
+@router.get("/messages", summary="Fetch recent chat messages")
+def get_chat_history() -> List[Dict[str, Any]]:
+    """
+    Returns the recent in-memory global chat messages.
+    """
+    return manager.get_history()
+
+
+@router.get("/stats", summary="Fetch online chat stats")
+def get_chat_stats() -> Dict[str, Any]:
+    """
+    Returns current active WebSocket connection counts.
+    """
+    return {
+        "online_users": manager.active_count,
+        "message_count": len(manager.history),
+    }
+
+
+# =========================================================================
+# AI SUPPORT CHATBOT & ADMIN ESCALATION SYSTEM
+# =========================================================================
+
+ESCALATE_PROMPT_TRIGGER = "ESCALATE_TO_ADMIN"
+ESCALATE_USER_NOTICE = (
+    "I don't have the exact answer for that, but I have forwarded your question to the Admins. "
+    "They will get back to you shortly!"
+)
+
+AI_SYSTEM_INSTRUCTION = (
+    "You are the official Phoenix Legends Esports Assistant. Provide friendly, accurate guidance on "
+    "tournament rules, EA FC, eFootball, and tactics. You are strictly prohibited from providing "
+    "illegal advice, engaging in disrespectful behavior, or misdirecting users. If a question is outside "
+    "these bounds, or you do not know the answer, reply EXACTLY with: 'ESCALATE_TO_ADMIN'."
+)
+
+
+def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
+    """
+    Intelligent tactical and rulebook fallback for Phoenix Legends esports queries
+    when external LLM quota is exhausted or unreachable.
+    """
+    # Prohibited/illegal checks
+    illegal_terms = [
+        "hack", "cheat", "exploit", "steal", "ddos", "bomb", "kill", "drug",
+        "pirate", "crack", "credit card", "bank account", "bypass"
+    ]
+    if any(term in question_lower for term in illegal_terms):
+        return ESCALATE_PROMPT_TRIGGER
+
+    # Rules
+    if any(k in question_lower for k in ["rule", "regulations", "format", "match duration", "halves"]):
+        return (
+            "Welcome to Phoenix Legends! Here are our core competitive guidelines:\n\n"
+            "• **Match Format:** Standard competitive play (6-minute halves for EA FC 24/25, 10-minute matches for eFootball).\n"
+            "• **Fair Play:** High-ping abuses, intentional disconnections, or glitch exploits lead to immediate disqualification.\n"
+            "• **Results Verification:** Both participants must capture a clear post-match screenshot showing final stats & score.\n"
+            "• **Knockouts:** Extra Time & Penalties decide tied elimination bracket matches.\n\n"
+            "Need specific rule adjustments for your bracket? Feel free to ask or contact admins directly!"
+        )
+
+    # EA FC tactics
+    if any(k in question_lower for k in ["fc", "formation", "tactic", "meta", "4321", "4231", "press", "high press"]):
+        return (
+            "In competitive EA Sports FC 24/25, the dominant tournament meta favors flexible transitions:\n\n"
+            "• **4-3-2-1:** The premier offensive setup. Set CFs to 'Come Back on Defense' to form a solid 4-4-2 block off the ball.\n"
+            "• **4-2-3-1:** Unmatched defensive stability with double CDMs on 'Cover Center' and 'Stay Back While Attacking'.\n"
+            "• **High Press Tactics:** Use 'Press After Possession Loss' with 60-72 Depth to suffocate turnovers in the opponent's third."
+        )
+
+    # eFootball tactics
+    if any(k in question_lower for k in ["efootball", "pes", "possession", "quick counter", "out wide"]):
+        return (
+            "For competitive eFootball gameplay on Phoenix Legends:\n\n"
+            "• **Quick Counter (L. Roman / Zeitzler):** Super effective for rapid direct vertical passing into wide wingers.\n"
+            "• **Possession Game (Guardiola):** Best for players who prioritize close ball control and manual sharp-touches.\n"
+            "• **Manual Defending:** Master 'Match-Up' (L2/LT) to intercept passing lanes instead of rushing into slide tackles."
+        )
+
+    # Tournament schedule or registration
+    if any(k in question_lower for k in ["register", "join", "fee", "entry", "prize", "schedule", "bracket"]):
+        return (
+            "Tournament registration is open on the Tournaments page! Navigate to any Active tournament card "
+            "to view full prize pools, registration deadlines, and submit your In-Game Name and OVR Rating."
+        )
+
+    # Unknown or outside bounds -> Trigger escalation
+    return ESCALATE_PROMPT_TRIGGER
+
+
+@router.post("/ask", response_model=ChatAskResponse, summary="Ask Phoenix Legends AI Esports Assistant")
+def ask_ai_support(
+    payload: ChatAskPayload,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """
+    Submits a question to the Phoenix Legends AI Esports Assistant powered by Gemini.
+    Strictly restricted to esports, rules, and football tactics.
+    If the question is out of bounds or unanswered, automatically creates a SupportTicket
+    and routes the issue directly to the tournament administrators.
+    """
+    raw_message = payload.message.strip()
+    if not raw_message:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Message cannot be blank",
+        )
+
+    api_key = settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY")
+    ai_response_text: Optional[str] = None
+    should_escalate = False
+
+    if api_key and genai:
+        try:
+            genai.configure(api_key=api_key)
+            # Candidate models in order of priority (starting with requested gemini-1.5-pro)
+            candidate_models = [
+                "gemini-1.5-pro",
+                "gemini-2.5-pro",
+                "gemini-3.1-pro-preview",
+                "gemini-pro-latest",
+                "gemini-2.5-flash",
+            ]
+            for model_name in candidate_models:
+                try:
+                    model = genai.GenerativeModel(model_name, system_instruction=AI_SYSTEM_INSTRUCTION)
+                    response = model.generate_content(raw_message)
+                    if response and response.text:
+                        ai_response_text = response.text.strip()
+                        break
+                except Exception as model_err:
+                    err_msg = str(model_err)
+                    # If model not found or deprecated, try next candidate
+                    if "404" in err_msg or "not found" in err_msg or "no longer available" in err_msg:
+                        continue
+                    # If 429 quota reached, break to local fallback
+                    if "429" in err_msg or "quota" in err_msg.lower():
+                        logger.warning(f"Gemini API quota exceeded: {model_err}")
+                        break
+                    logger.warning(f"Error calling model {model_name}: {model_err}")
+        except Exception as e:
+            logger.error(f"Gemini configuration or execution exception: {e}")
+
+    # If Gemini returned a response, check if it responded with ESCALATE_TO_ADMIN
+    if ai_response_text:
+        cleaned_upper = ai_response_text.upper()
+        if ESCALATE_PROMPT_TRIGGER in cleaned_upper or cleaned_upper.strip() == ESCALATE_PROMPT_TRIGGER:
+            should_escalate = True
+    else:
+        # Evaluate local esports helper fallback
+        fallback_result = _handle_local_esports_fallback(raw_message.lower())
+        if fallback_result == ESCALATE_PROMPT_TRIGGER:
+            should_escalate = True
+        else:
+            ai_response_text = fallback_result
+
+    # If escalation was triggered by AI or fallback
+    if should_escalate:
+        user_id_val = current_user.id if current_user else None
+        ticket = SupportTicket(
+            user_id=user_id_val,
+            question=raw_message,
+            status="PENDING",
+            admin_response=None,
+        )
+        db.add(ticket)
+        db.commit()
+        db.refresh(ticket)
+        logger.info(f"Support ticket #{ticket.id} created for user_id={user_id_val}")
+
+        return ChatAskResponse(
+            response=ESCALATE_USER_NOTICE,
+            escalated=True,
+            ticket_id=ticket.id,
+        )
+
+    return ChatAskResponse(
+        response=ai_response_text or ESCALATE_USER_NOTICE,
+        escalated=False,
+        ticket_id=None,
+    )
+
+
+# =========================================================================
+# ADMIN SUPPORT TICKET MANAGEMENT
+# =========================================================================
+
+@router.get("/admin/tickets", response_model=List[SupportTicketResponse], summary="Fetch all support tickets (Admin)")
+def get_all_support_tickets(
+    ticket_status: Optional[str] = Query(None, alias="status", description="Filter by status (PENDING, RESOLVED, CLOSED)"),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    """
+    Admin-only endpoint to retrieve all escalated support tickets.
+    """
+    query = db.query(SupportTicket)
+    if ticket_status:
+        query = query.filter(SupportTicket.status == ticket_status.upper())
+
+    tickets = query.order_by(SupportTicket.id.desc()).all()
+
+    results = []
+    for t in tickets:
+        user_name = None
+        if t.user:
+            user_name = t.user.name or t.user.username or t.user.email
+        results.append(
+            SupportTicketResponse(
+                id=t.id,
+                user_id=t.user_id,
+                question=t.question,
+                status=t.status,
+                admin_response=t.admin_response,
+                created_at=t.created_at,
+                updated_at=t.updated_at,
+                user_name=user_name,
+            )
+        )
+    return results
+
+
+@router.put("/admin/tickets/{ticket_id}", response_model=SupportTicketResponse, summary="Update support ticket (Admin)")
+def update_support_ticket(
+    ticket_id: int,
+    payload: SupportTicketUpdate,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    """
+    Admin-only endpoint to resolve or respond to a support ticket.
+    """
+    ticket = db.query(SupportTicket).filter(SupportTicket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Support ticket #{ticket_id} not found",
+        )
+
+    if payload.status is not None:
+        ticket.status = payload.status.upper()
+    if payload.admin_response is not None:
+        ticket.admin_response = payload.admin_response
+
+    db.commit()
+    db.refresh(ticket)
+
+    user_name = None
+    if ticket.user:
+        user_name = ticket.user.name or ticket.user.username or ticket.user.email
+
+    return SupportTicketResponse(
+        id=ticket.id,
+        user_id=ticket.user_id,
+        question=ticket.question,
+        status=ticket.status,
+        admin_response=ticket.admin_response,
+        created_at=ticket.created_at,
+        updated_at=ticket.updated_at,
+        user_name=user_name,
+    )
+

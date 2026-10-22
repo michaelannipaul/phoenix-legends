@@ -1,0 +1,1267 @@
+"use client";
+
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  Gavel,
+  Shield,
+  Coins,
+  Users,
+  Volume2,
+  VolumeX,
+  Radio,
+  Flame,
+  ArrowLeft,
+  Sparkles,
+  TrendingUp,
+  CheckCircle2,
+  AlertTriangle,
+  Settings,
+  ChevronRight,
+  Eye,
+  Award,
+  ChevronDown,
+} from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { tournamentApi, auctionApi } from "@/lib/apiClient";
+import {
+  Tournament,
+  AuctionRoomState,
+  AuctionPlayer,
+  AuctionFranchise,
+  AuctionTier,
+} from "@/types";
+import AuctionAdminModal from "@/components/AuctionAdminModal";
+import PlayerCard from "@/components/PlayerCard";
+
+
+
+// -----------------------------------------------------------------------------
+// Web Audio API Synthesizer (Zero-latency sound effects without external files)
+// -----------------------------------------------------------------------------
+class AuctionSoundManager {
+  private ctx: AudioContext | null = null;
+  public enabled: boolean = true;
+
+  private initCtx() {
+    if (!this.ctx && typeof window !== "undefined") {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  playBidChime() {
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
+
+      gain.gain.setValueAtTime(0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch {
+      // Audio autoplay policy fallback
+    }
+  }
+
+  playGavelStrike(strikeNum: number) {
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = "triangle";
+      // Lower pitched wooden thud
+      const pitch = strikeNum === 3 ? 120 : 160;
+      osc.frequency.setValueAtTime(pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(40, now + 0.2);
+
+      gain.gain.setValueAtTime(0.6, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } catch {
+      // Autoplay fallback
+    }
+  }
+
+  playSoldFanfare() {
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+      const start = this.ctx.currentTime;
+
+      notes.forEach((freq, i) => {
+        if (!this.ctx) return;
+        const noteStart = start + i * 0.08;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(freq, noteStart);
+
+        gain.gain.setValueAtTime(0.2, noteStart);
+        gain.gain.exponentialRampToValueAtTime(0.001, noteStart + 0.3);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(noteStart);
+        osc.stop(noteStart + 0.3);
+      });
+    } catch {
+      // Autoplay fallback
+    }
+  }
+
+  playTick() {
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1000, now);
+
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.04);
+    } catch {}
+  }
+}
+
+const sounds = new AuctionSoundManager();
+
+export function getBidIncrement(price: number): number {
+  const p = Math.round(Number(price) * 100) / 100;
+  if (p < 1.0) {
+    return 0.05;
+  } else if (p < 2.0) {
+    return 0.10;
+  } else if (p < 5.0) {
+    return 0.25;
+  } else {
+    return 0.50;
+  }
+}
+
+export function calculateNextBid(currentBid: number, basePrice: number = 0.20): number {
+  const cur = Number(currentBid);
+  if (cur <= 0) {
+    return Math.round(Math.max(Number(basePrice), 0.05) * 100) / 100;
+  }
+  const inc = getBidIncrement(cur);
+  return Math.round((cur + inc) * 100) / 100;
+}
+
+// -----------------------------------------------------------------------------
+// Live Auction Main Page
+// -----------------------------------------------------------------------------
+export default function LiveAuctionPage() {
+  const params = useParams();
+  const tournamentId = parseInt(params.id as string, 10);
+  const { user, token, isAdmin } = useAuth();
+
+  // State
+  const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [roomState, setRoomState] = useState<AuctionRoomState | null>(null);
+  const [availablePlayers, setAvailablePlayers] = useState<AuctionPlayer[]>([]);
+  const [selectedQueuePlayerId, setSelectedQueuePlayerId] = useState<number | "">("");
+  const [userRole, setUserRole] = useState<"HOST" | "BUILDER" | "SPECTATOR">("SPECTATOR");
+  const [myFranchise, setMyFranchise] = useState<AuctionFranchise | null>(null);
+  const [selectedAdminFranchiseId, setSelectedAdminFranchiseId] = useState<number | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<
+    "connecting" | "connected" | "disconnected" | "error"
+  >("connecting");
+  const [spectatorCount, setSpectatorCount] = useState<number>(1);
+  const [viewersList, setViewersList] = useState<string[]>([]);
+  const [isSpectatorsDropdownOpen, setIsSpectatorsDropdownOpen] = useState<boolean>(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [gavelStrikeCount, setGavelStrikeCount] = useState<number>(0);
+  const [reactions, setReactions] = useState<Array<{ id: number; emoji: string; x: number }>>([]);
+
+  const socketRef = useRef<WebSocket | null>(null);
+  const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Derived user roles
+  const userRoleLower = (user?.role || "").toLowerCase();
+  const isUserAdmin = isAdmin || userRoleLower === "admin";
+  const isUserExecutive = !isUserAdmin && userRoleLower === "executive";
+  const isUserSpectator = !isUserAdmin && !isUserExecutive;
+
+  // Toggle sound (Mute/Unmute audio sound effects)
+  const toggleSound = () => {
+    const nextSound = !soundEnabled;
+    sounds.enabled = nextSound;
+    setSoundEnabled(nextSound);
+  };
+
+  // Load Initial Tournament Metadata & Player Queue
+  const loadInitialData = useCallback(async () => {
+    if (isNaN(tournamentId)) return;
+    try {
+      const tourney = await tournamentApi.getById(tournamentId);
+      setTournament(tourney);
+
+      const [stateData, playersData] = await Promise.all([
+        auctionApi.getAuctionState(tournamentId),
+        auctionApi.getPlayers(tournamentId),
+      ]);
+      setRoomState(stateData);
+      setAvailablePlayers(playersData);
+    } catch (err) {
+      console.error("[LiveAuction] Failed to load initial state:", err);
+    }
+  }, [tournamentId]);
+
+  useEffect(() => {
+    loadInitialData();
+  }, [loadInitialData]);
+
+  // Connect to Auction WebSocket
+  useEffect(() => {
+    if (isNaN(tournamentId)) return;
+
+    let isMounted = true;
+    let reconnectTimeout: NodeJS.Timeout | null = null;
+
+    const connectWebSocket = () => {
+      if (socketRef.current) {
+        socketRef.current.close();
+      }
+
+      setConnectionStatus("connecting");
+      const hostname = typeof window !== "undefined" ? window.location.hostname : "localhost";
+      const wsProtocol =
+        typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
+
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "";
+      let wsUrl: string;
+      if (apiUrl) {
+        const baseWs = apiUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://");
+        const cleanBase = baseWs.replace(/\/+$/, "");
+        wsUrl = `${cleanBase}/ws/auction/${tournamentId}`;
+      } else {
+        wsUrl = `${wsProtocol}//${hostname}:8000/api/ws/auction/${tournamentId}`;
+      }
+
+      const usernameParam = user?.username || user?.name || user?.game_id || "";
+      const queryParts: string[] = [];
+      if (token) queryParts.push(`token=${encodeURIComponent(token)}`);
+      if (usernameParam) queryParts.push(`username=${encodeURIComponent(usernameParam)}`);
+      const queryStr = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
+      wsUrl = `${wsUrl}${queryStr}`;
+
+      try {
+        const ws = new WebSocket(wsUrl);
+        socketRef.current = ws;
+
+        ws.onopen = () => {
+          if (!isMounted) return;
+          setConnectionStatus("connected");
+
+          // Keep alive ping every 25s
+          pingIntervalRef.current = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ action: "PING" }));
+            }
+          }, 25000);
+        };
+
+        ws.onmessage = (event) => {
+          if (!isMounted) return;
+          try {
+            const msg = JSON.parse(event.data);
+            handleWsMessage(msg);
+          } catch (e) {
+            console.error("[LiveAuction] Error parsing WS message:", e);
+          }
+        };
+
+        ws.onerror = (err) => {
+          console.warn("[LiveAuction] WS error:", err);
+          if (isMounted) setConnectionStatus("error");
+        };
+
+        ws.onclose = () => {
+          if (!isMounted) return;
+          setConnectionStatus("disconnected");
+          if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+          // Auto reconnect after 3 seconds
+          reconnectTimeout = setTimeout(() => {
+            if (isMounted) connectWebSocket();
+          }, 3000);
+        };
+      } catch (e) {
+        console.error("[LiveAuction] Failed to instantiate WS:", e);
+        if (isMounted) {
+          setConnectionStatus("error");
+          reconnectTimeout = setTimeout(() => {
+            if (isMounted) connectWebSocket();
+          }, 4000);
+        }
+      }
+    };
+
+    connectWebSocket();
+
+    return () => {
+      isMounted = false;
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      if (socketRef.current) {
+        socketRef.current.close();
+      }
+    };
+  }, [tournamentId, token, user]);
+
+  // Handle incoming server broadcasts
+  const handleWsMessage = (msg: {
+    type: string;
+    data?: any;
+    player?: AuctionPlayer;
+    franchise?: AuctionFranchise;
+    franchises?: AuctionFranchise[];
+    amount?: number;
+    current_bid?: number;
+    next_bid?: number;
+    base_price?: number;
+    bid_history?: any[];
+    strike?: number;
+    message?: string;
+    seconds?: number;
+    timer_seconds?: number;
+    count?: number;
+    sold_price?: number;
+    reason?: string;
+    viewers?: string[];
+    track_url?: string;
+    is_playing?: boolean;
+    track_title?: string;
+  }) => {
+    switch (msg.type) {
+      case "INIT_STATE": {
+        const payload = msg.data || (msg as any).state || msg;
+        setRoomState(payload);
+        if (payload.your_role) setUserRole(payload.your_role);
+        if (payload.your_franchise) setMyFranchise(payload.your_franchise);
+        if (payload.spectator_count) setSpectatorCount(payload.spectator_count);
+        if (payload.viewers && Array.isArray(payload.viewers)) {
+          setViewersList(payload.viewers);
+        }
+        break;
+      }
+
+      case "VIEWER_UPDATE": {
+        const viewers = msg.viewers || (msg as any).data?.viewers;
+        if (Array.isArray(viewers)) {
+          setViewersList(viewers);
+        }
+        break;
+      }
+
+      case "PLAYER_ON_BLOCK": {
+        const p = msg.player || (msg as any).data?.player;
+        const base = Number(msg.base_price || p?.base_price || 0.20);
+        const nextB = Number(msg.next_bid || calculateNextBid(0, base));
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                current_player: p,
+                current_bid: 0.0,
+                next_bid: nextB,
+                highest_bidder_franchise: null,
+                timer_seconds: msg.seconds || msg.timer_seconds || 20,
+                bid_history: [],
+              }
+            : null
+        );
+        setGavelStrikeCount(0);
+        setBannerNotice(`🔨 ${p?.player_name} is now ON THE AUCTION BLOCK!`);
+        sounds.playBidChime();
+        break;
+      }
+
+      case "NEW_BID": {
+        const incomingAmount = Number(
+          msg.amount !== undefined
+            ? msg.amount
+            : msg.current_bid !== undefined
+            ? msg.current_bid
+            : (msg as any).bid?.amount || 0
+        );
+        const franchiseData = msg.franchise || (msg as any).highest_bidder;
+        setRoomState((prev) => {
+          if (!prev) return null;
+          const basePrice = prev.current_player?.base_price || 0.20;
+          const nextBidVal =
+            msg.next_bid || calculateNextBid(incomingAmount || prev.current_bid, basePrice);
+          let updatedHistory = msg.bid_history || prev.bid_history || [];
+          if (!msg.bid_history && (msg as any).bid) {
+            updatedHistory = [...(prev.bid_history || []), (msg as any).bid];
+          }
+          return {
+            ...prev,
+            current_bid: incomingAmount || prev.current_bid,
+            next_bid: nextBidVal,
+            highest_bidder_franchise: (franchiseData as any) || prev.highest_bidder_franchise,
+            bid_history: updatedHistory,
+            timer_seconds: 15,
+          };
+        });
+        setGavelStrikeCount(0);
+        sounds.playBidChime();
+        break;
+      }
+
+      case "GAVEL_STRIKE": {
+        const strike = msg.strike || msg.count || 1;
+        setGavelStrikeCount(strike);
+        setBannerNotice(msg.message || `🔨 Gavel Strike #${strike}!`);
+        sounds.playGavelStrike(strike);
+        break;
+      }
+
+      case "PLAYER_SOLD": {
+        const soldData = (msg as any).data || msg;
+        const player = soldData.player || msg.player;
+        const franchise = soldData.franchise || msg.franchise;
+        const price = soldData.winning_bid || soldData.sold_price || msg.sold_price;
+
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                current_player: player,
+                status: "SOLD",
+                franchises: msg.franchises || prev.franchises,
+              }
+            : null
+        );
+        setGavelStrikeCount(3);
+        setBannerNotice(
+          `🏆 SOLD! ${player?.player_name || "Player"} sold to ${
+            franchise?.team_name || "Franchise"
+          } for ₹${price} Cr!`
+        );
+        sounds.playSoldFanfare();
+        loadInitialData();
+        break;
+      }
+
+      case "PLAYER_UNSOLD": {
+        const player = msg.player || (msg as any).data?.player;
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                current_player: null,
+                current_bid: 0,
+                highest_bidder_franchise: null,
+                bid_history: [],
+              }
+            : null
+        );
+        setBannerNotice(`❌ ${player?.player_name || "Player"} went UNSOLD.`);
+        setGavelStrikeCount(0);
+        loadInitialData();
+        break;
+      }
+
+      case "TIMER_TICK": {
+        const sec = msg.seconds ?? msg.timer_seconds ?? 0;
+        setRoomState((prev) => (prev ? { ...prev, timer_seconds: sec } : null));
+        if (sec <= 5 && sec > 0) {
+          sounds.playTick();
+        }
+        break;
+      }
+
+      case "SPECTATOR_COUNT": {
+        if (msg.count !== undefined) setSpectatorCount(msg.count);
+        break;
+      }
+
+      case "BID_REJECTED": {
+        setBannerNotice(`⚠️ Bid Rejected: ${msg.reason || "Invalid bid"}`);
+        break;
+      }
+
+      case "COMMAND_REJECTED": {
+        setBannerNotice(`⚠️ Action Rejected: ${msg.reason || "Unauthorized action"}`);
+        break;
+      }
+
+      case "ERROR": {
+        setBannerNotice(`⚠️ ${msg.message || "An auction floor error occurred."}`);
+        break;
+      }
+
+      default:
+        break;
+    }
+  };
+
+  // Actions to send via WebSocket
+  const sendWsAction = (action: string, payload: Record<string, any> = {}) => {
+    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+      alert("Auction WebSocket disconnected. Reconnecting to live floor...");
+      return;
+    }
+    socketRef.current.send(JSON.stringify({ action, ...payload }));
+  };
+
+  // Active player on block details
+  const activePlayer = roomState?.current_player;
+  const currentBid = roomState?.current_bid || 0;
+  const highestFranchise = roomState?.highest_bidder_franchise;
+
+  // Real-time calculated next required bid based on IPL dynamic rules
+  const nextCalculatedBid = useMemo(() => {
+    if (!activePlayer) return 0.20;
+    if (!currentBid || currentBid <= 0) {
+      return Number(activePlayer.base_price) || 0.20;
+    }
+    return calculateNextBid(currentBid, activePlayer.base_price || 0.20);
+  }, [activePlayer, currentBid]);
+
+  // Determine effective franchise for Admin or Executive
+  const effectiveFranchise = useMemo(() => {
+    const franchises = roomState?.franchises || [];
+    if (franchises.length === 0) return null;
+
+    if (isUserAdmin) {
+      if (selectedAdminFranchiseId) {
+        const found = franchises.find((f) => f.id === selectedAdminFranchiseId);
+        if (found) return found;
+      }
+      if (myFranchise) {
+        const live = franchises.find((f) => f.id === myFranchise.id);
+        if (live) return live;
+      }
+      if (user) {
+        const owned = franchises.find((f) => f.owner_id === user.id);
+        if (owned) return owned;
+      }
+      return franchises[0];
+    }
+
+    // Executive: strictly their franchise
+    if (myFranchise) {
+      const live = franchises.find((f) => f.id === myFranchise.id);
+      if (live) return live;
+      return myFranchise;
+    }
+    if (user) {
+      const owned = franchises.find((f) => f.owner_id === user.id);
+      if (owned) return owned;
+    }
+    return franchises[0] || null;
+  }, [roomState?.franchises, isUserAdmin, selectedAdminFranchiseId, myFranchise, user]);
+
+  // Determine whether current user can submit a bid
+  const canBid = useMemo(() => {
+    if (isUserSpectator) return false;
+    if (!activePlayer || activePlayer.auction_status === "SOLD") return false;
+    if (!effectiveFranchise) return false;
+    // Cannot bid against self if already highest bidder
+    if (highestFranchise && highestFranchise.id === effectiveFranchise.id) return false;
+    // Check purse balance
+    return (effectiveFranchise.purse_balance || 0) >= nextCalculatedBid;
+  }, [isUserSpectator, activePlayer, effectiveFranchise, highestFranchise, nextCalculatedBid]);
+
+  // Place Bid (Admin / Executive Franchise Owner)
+  const handlePlaceBid = () => {
+    if (!activePlayer) {
+      alert("No player is currently on the auction block.");
+      return;
+    }
+    if (!canBid) return;
+
+    const payload: { action: string; amount: number; franchise_id?: number } = {
+      action: "PLACE_BID",
+      amount: nextCalculatedBid,
+    };
+    if (effectiveFranchise?.id) {
+      payload.franchise_id = effectiveFranchise.id;
+    }
+    sendWsAction("PLACE_BID", payload);
+  };
+
+  // Host: Start Player on block (Admin only)
+  const handleStartPlayer = () => {
+    if (!isUserAdmin) return;
+    if (!selectedQueuePlayerId) {
+      alert("Please select a player to bring to the auction block.");
+      return;
+    }
+    sendWsAction("START_PLAYER", { registration_id: selectedQueuePlayerId });
+    setSelectedQueuePlayerId("");
+  };
+
+  // Host: Strike Gavel (Admin only)
+  const handleStrikeGavel = () => {
+    if (!isUserAdmin) return;
+    const nextStrike = gavelStrikeCount >= 2 ? 1 : gavelStrikeCount + 1;
+    sendWsAction("GAVEL_STRIKE", { count: nextStrike });
+  };
+
+  // Host: Mark Sold (Admin only)
+  const handleMarkSold = () => {
+    if (!isUserAdmin) return;
+    if (!highestFranchise) {
+      alert("No bids placed yet. Cannot sell player.");
+      return;
+    }
+    sendWsAction("MARK_SOLD");
+  };
+
+  // Host: Mark Unsold (Admin only)
+  const handleMarkUnsold = () => {
+    if (!isUserAdmin) return;
+    sendWsAction("MARK_UNSOLD");
+  };
+
+  // Host: Reset Timer (Admin only)
+
+
+  // Spawn visual crowd reaction
+  const handleAddReaction = (emoji: string) => {
+    const id = Date.now() + Math.random();
+    const x = Math.floor(Math.random() * 80) + 10;
+    setReactions((prev) => [...prev, { id, emoji, x }]);
+    setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 2000);
+  };
+
+  // Tier Styling Tokens
+  const tierConfig = useMemo(() => {
+    const tier = activePlayer?.auction_tier || "COMMON";
+    switch (tier) {
+      case "LEGENDARY":
+        return {
+          glow: "shadow-[0_0_50px_rgba(245,158,11,0.35)] border-amber-500/60 bg-gradient-to-b from-amber-950/40 via-[#13110d] to-[#0a0a0d]",
+          badge: "bg-gradient-to-r from-amber-500 to-yellow-400 text-black shadow-amber-500/40",
+          text: "text-amber-400",
+          ring: "stroke-amber-400",
+        };
+      case "EPIC":
+        return {
+          glow: "shadow-[0_0_50px_rgba(168,85,247,0.35)] border-purple-500/60 bg-gradient-to-b from-purple-950/40 via-[#110d18] to-[#0a0a0d]",
+          badge: "bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-purple-500/40",
+          text: "text-purple-400",
+          ring: "stroke-purple-400",
+        };
+      case "SURPRISE":
+        return {
+          glow: "shadow-[0_0_50px_rgba(244,63,94,0.35)] border-rose-500/60 bg-gradient-to-b from-rose-950/40 via-[#180d12] to-[#0a0a0d]",
+          badge: "bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-rose-500/40",
+          text: "text-rose-400",
+          ring: "stroke-rose-400",
+        };
+      default:
+        return {
+          glow: "shadow-[0_0_40px_rgba(16,185,129,0.25)] border-emerald-500/40 bg-gradient-to-b from-emerald-950/30 via-[#0d1411] to-[#0a0a0d]",
+          badge: "bg-gradient-to-r from-emerald-500 to-teal-400 text-black shadow-emerald-500/30",
+          text: "text-emerald-400",
+          ring: "stroke-emerald-400",
+        };
+    }
+  }, [activePlayer?.auction_tier]);
+
+  return (
+    <div className="relative min-h-screen bg-[#07070a] text-white selection:bg-amber-500 selection:text-black">
+      {/* Floating Reactions Container */}
+      <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
+        {reactions.map((r) => (
+          <div
+            key={r.id}
+            style={{ left: `${r.x}%` }}
+            className="absolute bottom-16 text-3xl animate-bounce"
+          >
+            {r.emoji}
+          </div>
+        ))}
+      </div>
+
+
+      {/* Top Esports Broadcast Bar */}
+      <header className="sticky top-0 z-40 border-b border-neutral-800/80 bg-[#0a0a0f]/90 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-4">
+            <Link
+              href={`/tournaments/${tournamentId}`}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-800 bg-neutral-900/80 text-neutral-400 transition-colors hover:border-neutral-700 hover:text-white"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+
+            <div>
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-2.5 w-2.5 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                </span>
+                <h1 className="text-sm font-black uppercase tracking-wider font-display sm:text-base">
+                  {tournament?.title || "IPL Auction Room"}
+                </h1>
+                <span className="hidden rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-amber-400 sm:inline-block">
+                  Live Bidding Floor
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-400">
+                Official Real-Time WebSocket Auction &bull; Zero-Latency Dynamic Bidding
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* Live Spectator Count & Admin Interactive Viewer Dropdown */}
+            <div className="relative">
+              <div
+                id="spectators-badge"
+                onClick={isUserAdmin ? () => setIsSpectatorsDropdownOpen((v) => !v) : undefined}
+                className={`flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-xs font-semibold text-neutral-300 transition-all ${
+                  isUserAdmin
+                    ? "cursor-pointer hover:border-amber-500/60 hover:text-white select-none ring-1 ring-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.15)]"
+                    : ""
+                }`}
+                title={isUserAdmin ? "Click to view active spectators list" : undefined}
+              >
+                <Eye className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{spectatorCount} Spectators</span>
+                {isUserAdmin && (
+                  <ChevronDown
+                    className={`h-3 w-3 text-neutral-400 transition-transform ${
+                      isSpectatorsDropdownOpen ? "rotate-180 text-amber-400" : ""
+                    }`}
+                  />
+                )}
+              </div>
+
+              {/* Admin-only Spectators Dropdown */}
+              {isUserAdmin && isSpectatorsDropdownOpen && (
+                <div
+                  id="spectators-dropdown-menu"
+                  className="absolute right-0 mt-2 w-64 rounded-2xl border border-neutral-800 bg-[#0e0e14]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 animate-in fade-in zoom-in-95"
+                >
+                  <div className="flex items-center justify-between border-b border-neutral-800 pb-2 mb-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5" />
+                      Active Viewers ({viewersList.length || spectatorCount})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsSpectatorsDropdownOpen(false)}
+                      className="text-neutral-500 hover:text-white text-xs p-1 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1.5 scrollbar-thin scrollbar-thumb-neutral-800">
+                    {viewersList.length === 0 ? (
+                      <p className="text-[11px] text-neutral-500 italic py-1 text-center">
+                        No active viewers recorded
+                      </p>
+                    ) : (
+                      viewersList.map((viewerName, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between rounded-lg bg-neutral-900/60 px-2.5 py-1.5 text-xs text-neutral-200 border border-neutral-800/50"
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span className="truncate font-medium">{viewerName}</span>
+                          </div>
+                          <span className="text-[9px] font-bold text-neutral-500 uppercase tracking-widest">
+                            Live
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Connection Status Pill */}
+            <div
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold border ${
+                connectionStatus === "connected"
+                  ? "border-emerald-500/30 bg-emerald-950/60 text-emerald-400"
+                  : "border-amber-500/30 bg-amber-950/60 text-amber-400"
+              }`}
+            >
+              <Radio className="h-3 w-3 animate-pulse" />
+              <span className="hidden sm:inline">
+                {connectionStatus === "connected" ? "SYNCED" : "CONNECTING"}
+              </span>
+            </div>
+
+            {/* Audio Indicator */}
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-800 bg-neutral-900/80 text-neutral-400"
+              title="Audio Effects"
+            >
+              <Volume2 className="h-4 w-4" />
+            </div>
+
+            {/* Admin Console Trigger (Admin only) */}
+            {isUserAdmin && tournament && (
+              <button
+                onClick={() => setIsAdminModalOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-400 shadow-lg shadow-amber-500/10 transition-all hover:bg-amber-500/20"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Admin Console</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Dynamic Auction Announcement Banner */}
+      {bannerNotice && (
+        <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 px-4 py-2 text-center text-xs font-black tracking-wider text-black shadow-lg animate-fade-in">
+          {bannerNotice}
+        </div>
+      )}
+
+      {/* Main Theater Mode Stage */}
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* ================================================================= */}
+          {/* CENTER STAGE: Player on the Block (7 Columns on Desktop) */}
+          {/* ================================================================= */}
+          <div className="lg:col-span-7 space-y-6">
+            <div
+              className={`relative overflow-hidden rounded-2xl border p-6 sm:p-8 transition-all duration-500 ${tierConfig.glow}`}
+            >
+              {/* Radial Stadium Lighting Effect */}
+              <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-amber-500/10 blur-3xl" />
+              <div className="pointer-events-none absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-orange-600/10 blur-3xl" />
+
+              {/* Status Header */}
+              <div className="flex items-center justify-between border-b border-neutral-800/80 pb-4">
+                <div className="flex items-center gap-2">
+                  <Flame className="h-5 w-5 text-amber-500 animate-pulse" />
+                  <span className="text-xs font-bold uppercase tracking-widest text-neutral-400">
+                    {activePlayer ? "CURRENT LOT ON STAGE" : "WAITING FOR NEXT LOT"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Player Card Details - Ultimate Team Style */}
+              {activePlayer ? (
+                <div className="mt-6 flex flex-col items-center text-center">
+                  <PlayerCard
+                    player={activePlayer}
+                    currentBid={currentBid}
+                    highestFranchise={highestFranchise}
+                    className="w-full max-w-sm mb-4"
+                  />
+
+                  {/* Leading Franchise Highlight */}
+                  {highestFranchise ? (
+                    <div className="mt-6 flex items-center gap-3 rounded-full border border-neutral-800 bg-neutral-900/80 px-5 py-2.5 shadow-xl">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 font-mono text-xs font-black text-black">
+                        {highestFranchise.team_short_code}
+                      </div>
+                      <div className="text-left">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 block">
+                          Current Highest Bidder
+                        </span>
+                        <span className="text-sm font-black text-white">
+                          {highestFranchise.team_name}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-6 text-xs text-neutral-500 italic">
+                      No bids submitted yet &bull; Starting price is ₹{activePlayer.base_price} Cr
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-16 text-center">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-neutral-800 bg-neutral-900/50 text-neutral-600">
+                    <Gavel className="h-8 w-8" />
+                  </div>
+                  <h3 className="mt-4 text-lg font-bold text-neutral-300">
+                    The Auction Block is Quiet
+                  </h3>
+                  <p className="mt-1 text-xs text-neutral-500 max-w-sm">
+                    {isAdmin
+                      ? "Select a player from the queue below to start the next auction lot."
+                      : "Waiting for the auction host to bring the next player to the block."}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* =============================================================== */}
+            {/* CONDITIONAL CONTROLS PANEL */}
+            {/* =============================================================== */}
+            <div className="rounded-2xl border border-neutral-800 bg-[#0f0f14] p-5 shadow-xl">
+              {/* BIDDING CONTROLS: Available to Admin AND Executive Franchise Owners */}
+              {(isUserAdmin || isUserExecutive) ? (
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-2 border-b border-neutral-800/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <Shield className="h-4 w-4 text-amber-400" />
+                      <span className="text-xs font-black uppercase tracking-wider text-neutral-300">
+                        {effectiveFranchise ? (
+                          <>
+                            {effectiveFranchise.team_name} ({effectiveFranchise.team_short_code})
+                          </>
+                        ) : (
+                          "Franchise Owner"
+                        )}
+                      </span>
+                      {isUserAdmin && (
+                        <span className="rounded-full bg-red-950/80 border border-red-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-red-400">
+                          Admin & Owner
+                        </span>
+                      )}
+                      {isUserExecutive && (
+                        <span className="rounded-full bg-amber-950/80 border border-amber-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-400">
+                          Franchise Owner
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {/* Admin Franchise Switcher (if Admin wishes to bid as another franchise) */}
+                      {isUserAdmin && roomState?.franchises && roomState.franchises.length > 1 && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] uppercase font-bold text-neutral-500">
+                            Team:
+                          </span>
+                          <select
+                            value={effectiveFranchise?.id || ""}
+                            onChange={(e) =>
+                              setSelectedAdminFranchiseId(
+                                e.target.value ? parseInt(e.target.value, 10) : null
+                              )
+                            }
+                            className="rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] font-bold text-neutral-200 focus:border-amber-500 focus:outline-none"
+                          >
+                            {roomState.franchises.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.team_short_code} ({f.team_name})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1 font-mono text-xs font-black text-emerald-400">
+                        <Coins className="h-3.5 w-3.5" />
+                        <span>Purse: ₹{effectiveFranchise?.purse_balance?.toFixed(2) || "0.00"} Cr</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Giant Tactile BID Button */}
+                  <button
+                    type="button"
+                    onClick={handlePlaceBid}
+                    disabled={!canBid}
+                    className={`group relative flex w-full flex-col items-center justify-center rounded-2xl py-5 transition-all duration-200 active:scale-[0.98] ${
+                      canBid
+                        ? "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 text-black font-black shadow-[0_0_35px_rgba(245,158,11,0.4)] hover:brightness-110 cursor-pointer"
+                        : "bg-neutral-800/60 text-neutral-500 border border-neutral-700/50 cursor-not-allowed opacity-60"
+                    }`}
+                  >
+                    <span className="text-xs font-black uppercase tracking-widest opacity-80">
+                      {!activePlayer
+                        ? "LOT NOT ACTIVE"
+                        : highestFranchise?.id === effectiveFranchise?.id
+                        ? "YOU HOLD THE HIGHEST BID"
+                        : effectiveFranchise && (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
+                        ? "INSUFFICIENT PURSE BALANCE"
+                        : "TAP TO SUBMIT BID"}
+                    </span>
+                    <span className="mt-1 font-mono text-3xl font-black tracking-tight sm:text-4xl">
+                      BID {nextCalculatedBid.toFixed(2)} Cr
+                    </span>
+                    <span className="text-[10px] font-semibold opacity-70 mt-1">
+                      {currentBid > 0
+                        ? `Current Bid: ₹${currentBid.toFixed(2)} Cr`
+                        : `Opening Base: ₹${(activePlayer?.base_price || 0.20).toFixed(2)} Cr`} &bull; Dynamic Increment Rule Applied
+                    </span>
+                  </button>
+
+                  {!canBid && activePlayer && (
+                    <p className="text-center text-xs text-amber-400/80 flex items-center justify-center gap-1">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {!effectiveFranchise
+                        ? "No franchise registered in tournament."
+                        : (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
+                        ? `Insufficient purse balance (Available: ₹${effectiveFranchise.purse_balance?.toFixed(2)} Cr, Needed: ₹${nextCalculatedBid.toFixed(2)} Cr)`
+                        : highestFranchise?.id === effectiveFranchise.id
+                        ? "You currently lead this lot."
+                        : "Bidding not available at this moment."}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                /* SPECTATOR CONTROLS (Live Reactions Only - All Bidding & Host Controls Hidden) */
+                <div className="flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
+                  <div>
+                    <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider block">
+                      Spectator Live Broadcast
+                    </span>
+                    <p className="text-[11px] text-neutral-500">
+                      Live audience view &bull; React in real time to the bidding action!
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {["🔥", "👏", "💰", "⚡", "🤯"].map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => handleAddReaction(emoji)}
+                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-800 bg-neutral-900/80 text-xl transition-all hover:scale-125 hover:border-amber-500/50 active:scale-95 cursor-pointer"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* HOST (Admin) CONTROLS - Strictly visible to Admin */}
+              {isUserAdmin && (
+                <div className="mt-6 border-t border-neutral-800 pt-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                      <Gavel className="h-3.5 w-3.5" />
+                      Host Stage Controls (Admin)
+                    </span>
+                    <span className="text-[10px] text-neutral-500 font-mono">
+                      Host Privilege Active
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {/* Pull Player to Block */}
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={selectedQueuePlayerId}
+                        onChange={(e) =>
+                          setSelectedQueuePlayerId(
+                            e.target.value ? parseInt(e.target.value, 10) : ""
+                          )
+                        }
+                        className="w-full rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs font-semibold text-white focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="">-- Next Player / Lot --</option>
+                        {availablePlayers
+                          .filter((p) => p.auction_status !== "SOLD")
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.player_name} ({p.auction_tier || "COMMON"} - ₹{Number(p.base_price).toFixed(2)} Cr)
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleStartPlayer}
+                        className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-black hover:bg-amber-400 shrink-0 cursor-pointer"
+                      >
+                        Start Lot
+                      </button>
+                    </div>
+
+                    {/* Stage Actions */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleStrikeGavel}
+                        className="flex-1 rounded-xl border border-red-500/50 bg-red-950/40 py-2 text-xs font-bold text-red-300 hover:bg-red-900/40 cursor-pointer"
+                      >
+                        Strike Gavel ({gavelStrikeCount}/3)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleMarkSold}
+                        disabled={!highestFranchise}
+                        className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-black uppercase text-white hover:bg-emerald-500 disabled:opacity-40 cursor-pointer"
+                      >
+                        Mark Sold
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleMarkUnsold}
+                        className="rounded-xl border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-medium text-neutral-300 hover:bg-neutral-700 cursor-pointer"
+                        title="Mark player unsold"
+                      >
+                        Mark Unsold
+                      </button>
+                    </div>
+                  </div>
+
+
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ================================================================= */}
+          {/* SIDEBAR: Live Ticker & Franchise Purses (5 Columns on Desktop) */}
+          {/* ================================================================= */}
+          <div className="lg:col-span-5 space-y-6">
+            {/* LIVE BID TICKER */}
+            <div className="rounded-2xl border border-neutral-800 bg-[#0d0d12] p-5 shadow-xl">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-amber-400" />
+                  <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                    Live Bidding Stream
+                  </h3>
+                </div>
+                <span className="text-[10px] font-mono text-neutral-400">
+                  {roomState?.bid_history?.length || 0} Bids Logged
+                </span>
+              </div>
+
+              <div className="mt-4 flex max-h-64 flex-col gap-2.5 overflow-y-auto pr-1">
+                {roomState?.bid_history && roomState.bid_history.length > 0 ? (
+                  roomState.bid_history.map((bid, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-3 transition-colors hover:bg-neutral-800/40"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-neutral-800 font-mono text-[10px] font-bold text-amber-400">
+                          {bid.team_short_code}
+                        </span>
+                        <div>
+                          <div className="text-xs font-bold text-white">{bid.team_name}</div>
+                          <span className="text-[10px] text-neutral-500 font-mono">
+                            {bid.timestamp}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-black text-amber-400">
+                        ₹{Number(bid.amount).toFixed(2)} Cr
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-8 text-center text-xs text-neutral-500">
+                    Awaiting opening bid for this lot...
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* FRANCHISE PURSE LEADERBOARD */}
+            <div className="rounded-2xl border border-neutral-800 bg-[#0d0d12] p-5 shadow-xl">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Coins className="h-4 w-4 text-emerald-400" />
+                  <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                    Franchise Purses ({roomState?.franchises?.length || 0})
+                  </h3>
+                </div>
+                <span className="text-[10px] text-neutral-400">Real-Time Sync</span>
+              </div>
+
+              <div className="mt-4 space-y-3 max-h-72 overflow-y-auto pr-1">
+                {roomState?.franchises && roomState.franchises.length > 0 ? (
+                  roomState.franchises.map((f) => (
+                    <div
+                      key={f.id}
+                      className="flex items-center justify-between rounded-xl border border-neutral-800/60 bg-neutral-900/40 p-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-neutral-800 font-mono text-xs font-black text-amber-400">
+                          {f.team_short_code}
+                        </div>
+                        <div>
+                          <span className="text-xs font-bold text-white block">
+                            {f.team_name}
+                          </span>
+                          <span className="text-[10px] text-neutral-400">
+                            Squad: {f.players_count || 0} players
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="font-mono text-xs font-black text-emerald-400">
+                          ₹{Number(f.purse_balance).toFixed(2)} Cr
+                        </div>
+                        <span className="text-[10px] text-neutral-500">
+                          Cap: ₹{Number(f.initial_purse).toFixed(2)} Cr
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-8 text-center text-xs text-neutral-500">
+                    No franchises registered yet.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* Admin Modal for Player Classification & Franchise Setup (Admin Only) */}
+      {isUserAdmin && tournament && (
+        <AuctionAdminModal
+          isOpen={isAdminModalOpen}
+          onClose={() => setIsAdminModalOpen(false)}
+          tournament={tournament}
+          onSuccess={() => loadInitialData()}
+        />
+      )}
+    </div>
+  );
+}

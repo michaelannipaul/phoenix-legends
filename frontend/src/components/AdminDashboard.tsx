@@ -1,0 +1,2435 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
+import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage } from "@/lib/apiClient";
+import {
+  Tournament,
+  GameType,
+  TournamentFormat,
+  MatchFixture,
+  Announcement,
+  Registration,
+  PlatformStats,
+  KnockoutFormat,
+  MatchSheet,
+  MatchEventInput,
+  MatchEventType,
+} from "@/types";
+import {
+  ShieldAlert,
+  ShieldCheck,
+  Plus,
+  Trophy,
+  Gamepad2,
+  Calendar,
+  DollarSign,
+  Users,
+  RotateCw,
+  Flame,
+  Radio,
+  CheckCircle2,
+  AlertCircle,
+  Megaphone,
+  Trash2,
+  Edit3,
+  Save,
+  Layers,
+  Sparkles,
+  FileText,
+  Download,
+  Search,
+  ExternalLink,
+  BarChart3,
+  Clock,
+  TrendingUp,
+  Gavel,
+} from "lucide-react";
+import { RosterDocumentModal } from "@/components/RosterDocumentModal";
+import AuctionAdminModal from "@/components/AuctionAdminModal";
+import LoadingSpinner from "@/components/LoadingSpinner";
+
+export const AdminDashboard: React.FC = () => {
+  const router = useRouter();
+  const { user, isAdmin, isAuthenticated, isLoading: authLoading } = useAuth();
+
+  // Strict Authentication Guard
+  useEffect(() => {
+    if (!authLoading && (!isAuthenticated || !user)) {
+      router.replace("/login");
+    }
+  }, [authLoading, isAuthenticated, user, router]);
+
+  // Active sub-tab in Admin Command
+  const [activeTab, setActiveTab] = useState<"tournaments" | "fixtures" | "announcements" | "registrations" | "stats">("tournaments");
+
+  // Platform Statistics management state
+  const [stats, setStats] = useState<PlatformStats | null>(null);
+  const [loadingStats, setLoadingStats] = useState<boolean>(false);
+  const [savingStats, setSavingStats] = useState<boolean>(false);
+  const [prizeMoneyInput, setPrizeMoneyInput] = useState<number | string>(25000);
+  const [competitorsInput, setCompetitorsInput] = useState<number | string>(12400);
+  const [tournamentsInput, setTournamentsInput] = useState<number | string>(180);
+
+  // Data states
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
+  const [selectedTournamentId, setSelectedTournamentId] = useState<number | null>(null);
+  const [fixtures, setFixtures] = useState<MatchFixture[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [registrations, setRegistrations] = useState<Registration[]>([]);
+
+  // Registration Dossiers & Master Roster states
+  const [allRegistrations, setAllRegistrations] = useState<Registration[]>([]);
+  const [loadingAllRegistrations, setLoadingAllRegistrations] = useState<boolean>(false);
+  const [regTournamentFilter, setRegTournamentFilter] = useState<string>("all");
+  const [regSearchQuery, setRegSearchQuery] = useState<string>("");
+  const [isDocModalOpen, setIsDocModalOpen] = useState<boolean>(false);
+  const [selectedDocTournamentId, setSelectedDocTournamentId] = useState<number | null>(null);
+  const [dismissingUserId, setDismissingUserId] = useState<number | null>(null);
+
+
+  // Loading states
+  const [loadingTournaments, setLoadingTournaments] = useState(false);
+  const [loadingFixtures, setLoadingFixtures] = useState(false);
+  const [loadingAnnouncements, setLoadingAnnouncements] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  // Status feedback banners
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Form: Create Tournament
+  const [tourneyTitle, setTourneyTitle] = useState("");
+  const [tourneyGameType, setTourneyGameType] = useState<GameType>("FC");
+  const [tourneyFormatType, setTourneyFormatType] = useState<TournamentFormat>("Group Stage");
+  const [tourneyRequiresSquad, setTourneyRequiresSquad] = useState<boolean>(false);
+  const [tourneyKnockoutFormat, setTourneyKnockoutFormat] = useState<KnockoutFormat>("SINGLE_MATCH");
+  const [tourneyEntryFee, setTourneyEntryFee] = useState<number>(0);
+  const [tourneyPrizePool, setTourneyPrizePool] = useState<number>(100);
+  const [tourneyStartDate, setTourneyStartDate] = useState("");
+  const [tourneyIsAuction, setTourneyIsAuction] = useState<boolean>(false);
+  const [tourneyDefaultPurse, setTourneyDefaultPurse] = useState<number>(100.0);
+  const [selectedAuctionTourney, setSelectedAuctionTourney] = useState<Tournament | null>(null);
+
+  // Phase 3: Official Match Result & Events Modal
+  const [isOfficialModalOpen, setIsOfficialModalOpen] = useState<boolean>(false);
+  const [officialFixture, setOfficialFixture] = useState<MatchFixture | null>(null);
+  const [officialSheet, setOfficialSheet] = useState<MatchSheet | null>(null);
+  const [loadingOfficialSheet, setLoadingOfficialSheet] = useState<boolean>(false);
+  const [submittingOfficialResult, setSubmittingOfficialResult] = useState<boolean>(false);
+  const [officialScore1, setOfficialScore1] = useState<number>(0);
+  const [officialScore2, setOfficialScore2] = useState<number>(0);
+  const [officialEvents, setOfficialEvents] = useState<MatchEventInput[]>([]);
+  const [eventPlayerId, setEventPlayerId] = useState<string>("");
+  const [eventType, setEventType] = useState<MatchEventType>("GOAL");
+  const [eventMinute, setEventMinute] = useState<number | string>("");
+
+  // Form: Announcement
+  const [announcementText, setAnnouncementText] = useState("");
+  const [announcementTourneyId, setAnnouncementTourneyId] = useState<string>("global");
+
+  // Editing scores
+  const [editingScoreId, setEditingScoreId] = useState<number | null>(null);
+  const [score1, setScore1] = useState<number>(0);
+  const [score2, setScore2] = useState<number>(0);
+
+  // Manual Fixture Creation
+  const [manualP1, setManualP1] = useState<string>("");
+  const [manualP2, setManualP2] = useState<string>("");
+  const [manualStage, setManualStage] = useState<string>("Group A");
+
+  const clearMessages = () => {
+    setSuccessMsg(null);
+    setErrorMsg(null);
+  };
+
+  // 1. Fetch Tournaments
+  const fetchTournaments = useCallback(async () => {
+    setLoadingTournaments(true);
+    try {
+      const data = await tournamentApi.getAll();
+      setTournaments(data);
+      if (data.length > 0 && !selectedTournamentId) {
+        setSelectedTournamentId(data[0].id);
+      }
+    } catch {
+      setErrorMsg("Failed to load tournaments list.");
+    } finally {
+      setLoadingTournaments(false);
+    }
+  }, [selectedTournamentId]);
+
+  // 2. Fetch Fixtures for Selected Tournament
+  const fetchFixtures = useCallback(async (tourneyId: number) => {
+    setLoadingFixtures(true);
+    try {
+      const [fixtureData, regData] = await Promise.all([
+        matchApi.getFixtures(tourneyId),
+        tournamentApi.getRegistrations(tourneyId),
+      ]);
+      setFixtures(fixtureData);
+      setRegistrations(regData);
+    } catch {
+      setErrorMsg("Failed to load match fixtures for this tournament.");
+    } finally {
+      setLoadingFixtures(false);
+    }
+  }, []);
+
+  // 3. Fetch Announcements
+  const fetchAnnouncements = useCallback(async () => {
+    setLoadingAnnouncements(true);
+    try {
+      const data = await announcementApi.getAll();
+      setAnnouncements(data);
+    } catch {
+      setErrorMsg("Failed to load announcements.");
+    } finally {
+      setLoadingAnnouncements(false);
+    }
+  }, []);
+
+  // 4. Fetch All Competitor Registrations (Master Dossier)
+  const fetchAllRegistrations = useCallback(async (tourneyId?: number, search?: string) => {
+    setLoadingAllRegistrations(true);
+    try {
+      const data = await tournamentApi.getAllRegistrationsAdmin({
+        tournament_id: tourneyId,
+        search: search ? search.trim() : undefined,
+      });
+      setAllRegistrations(data);
+    } catch {
+      setErrorMsg("Failed to load competitor registrations.");
+    } finally {
+      setLoadingAllRegistrations(false);
+    }
+  }, []);
+
+  // Export Master Competitor Roster as CSV Document
+  const handleExportMasterCsv = () => {
+    if (allRegistrations.length === 0) {
+      setErrorMsg("No registration entries available to export.");
+      return;
+    }
+
+    const csvRows: string[] = [
+      [
+        "Registration ID",
+        "Tournament ID",
+        "Tournament Title",
+        "Esports Title",
+        "Player Full Name",
+        "In-Game ID (Gamer Tag)",
+        "Game Name (IGN)",
+        "WhatsApp / Contact",
+        "Availability Confirmed",
+        "Payment Status",
+        "Registration Date (UTC)",
+      ].join(","),
+    ];
+
+    allRegistrations.forEach((r) => {
+      const tourney = tournaments.find((t) => t.id === r.tournament_id);
+      const tourneyTitle = tourney?.title || r.tournament?.title || `Tournament #${r.tournament_id}`;
+      const gameType = tourney?.game_type || r.tournament?.game_type || "ESPORTS";
+
+      csvRows.push(
+        [
+          r.id,
+          r.tournament_id,
+          `"${tourneyTitle.replace(/"/g, '""')}"`,
+          `"${gameType.replace(/"/g, '""')}"`,
+          `"${(r.player_name || r.display_player_name || "").replace(/"/g, '""')}"`,
+          `"${(r.game_id || r.display_game_id || "").replace(/"/g, '""')}"`,
+          `"${(r.game_name || r.display_game_name || "").replace(/"/g, '""')}"`,
+          `"${(r.contact_number || r.display_contact_number || "N/A").replace(/"/g, '""')}"`,
+          r.is_confirmed ? "CONFIRMED_READY" : "UNCONFIRMED",
+          r.payment_status ? r.payment_status.toUpperCase() : "FREE",
+          r.registration_date ? new Date(r.registration_date).toISOString() : "N/A",
+        ].join(",")
+      );
+    });
+
+    const csvContent = "\ufeff" + csvRows.join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `phoenix_legends_master_registrations_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setSuccessMsg("Master competitor CSV document exported successfully.");
+  };
+
+  // Handle Dismiss Competitor Registration
+  const handleDismissRegistration = async (
+    tournamentId: number,
+    userId: number,
+    playerName: string
+  ) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to dismiss competitor "${playerName}" (User #${userId}) from this tournament? This will revoke their slot and remove them from the official roster.`
+    );
+    if (!confirmed) return;
+
+    setDismissingUserId(userId);
+    clearMessages();
+
+    try {
+      const res = await tournamentApi.dismissRegistration(tournamentId, userId);
+      setSuccessMsg(
+        res.message || `Competitor "${playerName}" registration successfully dismissed and revoked.`
+      );
+      // Automatically refresh the master roster
+      const tourneyFilterId =
+        regTournamentFilter !== "all" ? Number(regTournamentFilter) : undefined;
+      fetchAllRegistrations(tourneyFilterId, regSearchQuery);
+      if (selectedTournamentId) {
+        fetchFixtures(selectedTournamentId);
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to dismiss competitor registration."));
+    } finally {
+      setDismissingUserId(null);
+    }
+  };
+
+  // 5. Fetch Platform Statistics
+  const fetchStats = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const data = await settingsApi.getStats();
+      setStats(data);
+      setPrizeMoneyInput(data.total_prize_money);
+      setCompetitorsInput(data.active_competitors);
+      setTournamentsInput(data.tournaments_hosted);
+    } catch {
+      setErrorMsg("Failed to load platform statistics from backend.");
+    } finally {
+      setLoadingStats(false);
+    }
+  }, []);
+
+  // Handle Save Platform Statistics
+  const handleSaveStats = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearMessages();
+
+    const prizeNum = Number(prizeMoneyInput);
+    const compNum = Number(competitorsInput);
+    const tourneyNum = Number(tournamentsInput);
+
+    if (isNaN(prizeNum) || prizeNum < 0) {
+      setErrorMsg("Total Prize Money must be a valid non-negative number.");
+      return;
+    }
+    if (isNaN(compNum) || compNum < 0) {
+      setErrorMsg("Active Competitors must be a valid non-negative number.");
+      return;
+    }
+    if (isNaN(tourneyNum) || tourneyNum < 0) {
+      setErrorMsg("Tournaments Hosted must be a valid non-negative number.");
+      return;
+    }
+
+    setSavingStats(true);
+    try {
+      const updated = await settingsApi.updateStats({
+        total_prize_money: prizeNum,
+        active_competitors: Math.floor(compNum),
+        tournaments_hosted: Math.floor(tourneyNum),
+      });
+      setStats(updated);
+      setPrizeMoneyInput(updated.total_prize_money);
+      setCompetitorsInput(updated.active_competitors);
+      setTournamentsInput(updated.tournaments_hosted);
+      setSuccessMsg("Platform statistics updated successfully! Live homepage is now synchronized.");
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to update platform statistics."));
+    } finally {
+      setSavingStats(false);
+    }
+  };
+
+  const handleResetStats = () => {
+    if (stats) {
+      setPrizeMoneyInput(stats.total_prize_money);
+      setCompetitorsInput(stats.active_competitors);
+      setTournamentsInput(stats.tournaments_hosted);
+      setSuccessMsg("Reset form to current database values.");
+    }
+  };
+
+  useEffect(() => {
+    fetchTournaments();
+    fetchAnnouncements();
+    fetchAllRegistrations();
+    fetchStats();
+  }, [fetchTournaments, fetchAnnouncements, fetchAllRegistrations, fetchStats]);
+
+  useEffect(() => {
+    if (activeTab === "stats") {
+      fetchStats();
+    }
+  }, [activeTab, fetchStats]);
+
+  useEffect(() => {
+    if (activeTab === "registrations") {
+      const tourneyId = regTournamentFilter === "all" ? undefined : Number(regTournamentFilter);
+      fetchAllRegistrations(tourneyId, regSearchQuery);
+    }
+  }, [activeTab, regTournamentFilter, regSearchQuery, fetchAllRegistrations]);
+
+  useEffect(() => {
+    if (selectedTournamentId) {
+      fetchFixtures(selectedTournamentId);
+    }
+  }, [selectedTournamentId, fetchFixtures]);
+
+
+  // Handle Create Tournament
+  const handleCreateTournament = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearMessages();
+
+    if (!tourneyTitle.trim()) {
+      setErrorMsg("Tournament title is required.");
+      return;
+    }
+    if (!tourneyStartDate) {
+      setErrorMsg("Please select a scheduled start date.");
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      const created = await tournamentApi.create({
+        title: tourneyTitle.trim(),
+        game_type: tourneyGameType,
+        format_type: tourneyFormatType,
+        requires_squad_registration: tourneyRequiresSquad,
+        knockout_format: tourneyKnockoutFormat,
+        is_auction: tourneyIsAuction,
+        default_purse: Number(tourneyDefaultPurse) || 100.0,
+        entry_fee: Number(tourneyEntryFee) || 0,
+        prize_pool: Number(tourneyPrizePool) || 0,
+        start_date: new Date(tourneyStartDate).toISOString(),
+      });
+
+      setSuccessMsg(`Tournament "${created.title}" successfully launched with ${created.format_type} format!`);
+      setTourneyTitle("");
+      setTourneyStartDate("");
+      setTourneyRequiresSquad(false);
+      setTourneyKnockoutFormat("SINGLE_MATCH");
+      setTourneyIsAuction(false);
+      setTourneyDefaultPurse(100.0);
+      fetchTournaments();
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to create tournament."));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Phase 3: Official Result Modal Handlers
+  const handleOpenOfficialResultModal = async (fixture: MatchFixture) => {
+    setOfficialFixture(fixture);
+    setOfficialScore1(fixture.player1_score || 0);
+    setOfficialScore2(fixture.player2_score || 0);
+    setOfficialEvents([]);
+    setEventPlayerId("");
+    setEventType("GOAL");
+    setEventMinute("");
+    setIsOfficialModalOpen(true);
+    setLoadingOfficialSheet(true);
+
+    try {
+      const sheet = await matchApi.getMatchSheet(fixture.id);
+      setOfficialSheet(sheet);
+      if (sheet.events && sheet.events.length > 0) {
+        setOfficialEvents(
+          sheet.events.map((e) => ({
+            squad_player_id: e.squad_player_id ?? null,
+            event_type: e.event_type,
+            minute: e.minute ?? null,
+          }))
+        );
+      }
+    } catch {
+      setErrorMsg("Failed to load official match sheet squads.");
+    } finally {
+      setLoadingOfficialSheet(false);
+    }
+  };
+
+  const handleAddOfficialEvent = () => {
+    const min = eventMinute !== "" ? Number(eventMinute) : null;
+    const pId = eventPlayerId ? Number(eventPlayerId) : null;
+    setOfficialEvents((prev) => [
+      ...prev,
+      {
+        squad_player_id: pId,
+        event_type: eventType,
+        minute: min,
+      },
+    ]);
+    setEventPlayerId("");
+    setEventMinute("");
+  };
+
+  const handleRemoveOfficialEvent = (index: number) => {
+    setOfficialEvents((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleSubmitOfficialResult = async () => {
+    if (!officialFixture) return;
+    setSubmittingOfficialResult(true);
+    clearMessages();
+
+    try {
+      await matchApi.submitOfficialResult(officialFixture.id, {
+        player1_score: Number(officialScore1),
+        player2_score: Number(officialScore2),
+        events: officialEvents,
+      });
+
+      setSuccessMsg(
+        `Official Match Result recorded: ${officialFixture.player1?.username || "P1"} (${officialScore1}) - (${officialScore2}) ${officialFixture.player2?.username || "P2"} with ${officialEvents.length} events logged!`
+      );
+      setIsOfficialModalOpen(false);
+      setOfficialFixture(null);
+      if (selectedTournamentId) {
+        fetchFixtures(selectedTournamentId);
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to submit official match result."));
+    } finally {
+      setSubmittingOfficialResult(false);
+    }
+  };
+
+  // Handle Auto-Generate Fixtures
+  const handleGenerateFixtures = async () => {
+    if (!selectedTournamentId) return;
+    clearMessages();
+    setActionLoading(true);
+
+    try {
+      const gen = await matchApi.generateFixtures(selectedTournamentId);
+      setSuccessMsg(`Successfully generated ${gen.length} match fixtures based on tournament format!`);
+      fetchFixtures(selectedTournamentId);
+    } catch (err: unknown) {
+      setErrorMsg(
+        formatErrorMessage(
+          err,
+          "Failed to generate fixtures. Ensure at least 2 players are registered."
+        )
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Manual Fixture Creation
+  const handleCreateManualFixture = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTournamentId) return;
+    clearMessages();
+
+    const p1Id = Number(manualP1);
+    const p2Id = Number(manualP2);
+
+    if (!p1Id || !p2Id || p1Id === p2Id) {
+      setErrorMsg("Please select two distinct registered competitors.");
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      await matchApi.createFixture(selectedTournamentId, {
+        player1_id: p1Id,
+        player2_id: p2Id,
+        stage: manualStage.trim() || "Group Stage",
+      });
+      setSuccessMsg("Fixture successfully added!");
+      setManualP1("");
+      setManualP2("");
+      fetchFixtures(selectedTournamentId);
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to create fixture."));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Update Live Score
+  const handleSaveScore = async (fixtureId: number) => {
+    clearMessages();
+    setActionLoading(true);
+    try {
+      await matchApi.updateScore(fixtureId, {
+        player1_score: Number(score1),
+        player2_score: Number(score2),
+        is_completed: true,
+      });
+      setSuccessMsg(`Live score updated: ${score1} - ${score2}!`);
+      setEditingScoreId(null);
+      if (selectedTournamentId) {
+        fetchFixtures(selectedTournamentId);
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to update match score."));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Create Announcement
+  const handlePostAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearMessages();
+
+    if (!announcementText.trim()) {
+      setErrorMsg("Announcement message text cannot be empty.");
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      const targetId = announcementTourneyId === "global" ? null : Number(announcementTourneyId);
+      await announcementApi.create({
+        message: announcementText.trim(),
+        tournament_id: targetId,
+      });
+      setSuccessMsg("Global announcement broadcasted successfully!");
+      setAnnouncementText("");
+      fetchAnnouncements();
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to post announcement."));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Handle Delete Announcement
+  const handleDeleteAnnouncement = async (id: number) => {
+    if (!confirm("Are you sure you want to remove this announcement?")) return;
+    clearMessages();
+    try {
+      await announcementApi.delete(id);
+      setSuccessMsg("Announcement deleted.");
+      fetchAnnouncements();
+    } catch {
+      setErrorMsg("Failed to delete announcement.");
+    }
+  };
+
+  // Enforce require_admin protection
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <div className="rounded-2xl border border-red-500/40 bg-red-950/20 p-8 sm:p-12 shadow-2xl backdrop-blur-md">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-500/10 border border-red-500/30 text-red-500 mb-4">
+            <ShieldAlert className="h-8 w-8" />
+          </div>
+          <h1 className="text-2xl font-bold font-display text-white">403 FORBIDDEN — ADMIN ACCESS ONLY</h1>
+          <p className="mt-2 text-sm text-neutral-400">
+            You are logged in as <span className="text-white font-semibold">{user?.name || user?.username || user?.email}</span> with role{" "}
+            <span className="text-[#ff5500] font-semibold">{user?.role}</span>. Administrative privileges are required
+            to access the Federation Command Dashboard.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const selectedTourney = tournaments.find((t) => t.id === selectedTournamentId);
+
+  return (
+    <div className="w-full space-y-8 animate-fade-in">
+      {/* Admin Header Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#ff5500]/40 bg-black/40 backdrop-blur-md p-6 sm:p-8 shadow-[0_0_50px_rgba(255,85,0,0.15)]">
+        <div className="pointer-events-none absolute -top-24 -right-24 h-56 w-56 rounded-full bg-[#ff5500]/20 blur-3xl" />
+
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_20px_rgba(255,85,0,0.5)]">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-2xl sm:text-3xl font-display font-black text-white tracking-wide">
+                  FEDERATION COMMAND <span className="text-[#ff5500]">HQ</span>
+                </h1>
+                <span className="rounded-md bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-400 border border-red-500/40 uppercase tracking-widest">
+                  require_admin
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 mt-0.5">
+                Tournament Orchestration, Bracket Generation, Real-Time Scoring & Broadcasting
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-semibold text-neutral-300">
+            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#18181f] border border-[#2b2b36]">
+              <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+              <span>Admin: {user?.name || user?.username || user?.email}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Admin Navigation Tabs */}
+        <div className="mt-6 flex flex-wrap gap-2 pt-6 border-t border-[#1e1e24]">
+          <button
+            id="admin-tab-tournaments"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("tournaments");
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "tournaments"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <Trophy className="w-3.5 h-3.5" />
+            <span>Tournaments ({tournaments.length})</span>
+          </button>
+
+          <button
+            id="admin-tab-fixtures"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("fixtures");
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "fixtures"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Draws & Live Scores</span>
+          </button>
+
+          <button
+            id="admin-tab-announcements"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("announcements");
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "announcements"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            <span>Global Broadcasts ({announcements.length})</span>
+          </button>
+
+          <button
+            id="admin-tab-registrations"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("registrations");
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "registrations"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Dossiers & Rosters ({allRegistrations.length})</span>
+          </button>
+
+          <button
+            id="admin-tab-stats"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("stats");
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "stats"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Platform Statistics</span>
+          </button>
+        </div>
+      </div>
+
+
+      {/* Global Alerts */}
+      {successMsg && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-green-950/40 border border-green-500/50 flex items-center justify-between text-green-300 text-sm animate-fade-in"
+        >
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-green-400" />
+            <span>{successMsg}</span>
+          </div>
+          <button onClick={() => setSuccessMsg(null)} className="text-xs text-green-400 hover:underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-red-950/40 border border-red-500/50 flex items-center justify-between text-red-300 text-sm animate-shake"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-5 h-5 flex-shrink-0 text-red-400" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-xs text-red-400 hover:underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 1: TOURNAMENTS MANAGER & CREATION FORM                          */}
+      {/* =================================================================== */}
+      {activeTab === "tournaments" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Create Tournament Form */}
+          <div className="lg:col-span-1 rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-6 shadow-xl h-fit">
+            <div className="flex items-center gap-2 mb-4">
+              <Plus className="w-5 h-5 text-[#ff5500]" />
+              <h2 className="text-lg font-bold font-display text-white">Create New Tournament</h2>
+            </div>
+
+            <form onSubmit={handleCreateTournament} className="space-y-4">
+              {/* Title */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                  Tournament Title *
+                </label>
+                <input
+                  id="admin-tourney-title"
+                  type="text"
+                  required
+                  value={tourneyTitle}
+                  onChange={(e) => setTourneyTitle(e.target.value)}
+                  placeholder="e.g. Phoenix Apex Champions Season 1"
+                  className="w-full bg-[#18181f] text-white px-3.5 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                />
+              </div>
+
+              {/* Game Title */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Esports Game *
+                  </label>
+                  <select
+                    id="admin-tourney-game-type"
+                    value={tourneyGameType}
+                    onChange={(e) => setTourneyGameType(e.target.value as GameType)}
+                    className="w-full bg-[#18181f] text-white px-3 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                  >
+                    <option value="FC">EA Sports FC (FC)</option>
+                    <option value="PES">eFootball PES (PES)</option>
+                  </select>
+                </div>
+
+                {/* Format Type */}
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Format Type *
+                  </label>
+                  <select
+                    id="admin-tourney-format-type"
+                    value={tourneyFormatType}
+                    onChange={(e) => setTourneyFormatType(e.target.value as TournamentFormat)}
+                    className="w-full bg-[#18181f] text-white px-3 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                  >
+                    <option value="Group Stage">Group Stage</option>
+                    <option value="Round Robin">Round Robin</option>
+                    <option value="Knockout">Knockout</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Format description helper */}
+              <div className="p-2.5 rounded-lg bg-[#181820] border border-[#2b2b35] text-[11px] text-neutral-400">
+                <span className="text-[#ff5500] font-semibold">Format Guide: </span>
+                {tourneyFormatType === "Group Stage" &&
+                  "Splits players into Group A & B for round-robin matches before advancement."}
+                {tourneyFormatType === "Round Robin" &&
+                  "Every registered competitor faces every other player; standings decide champion."}
+                {tourneyFormatType === "Knockout" &&
+                  "Single-elimination knockout bracket: Quarter-Finals, Semi-Finals, and Grand Final."}
+              </div>
+
+              {/* Phase 2: Squad Registration & Knockout Format Configurations */}
+              <div className="p-3 rounded-xl bg-[#16161f] border border-[#2b2b38] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label
+                      htmlFor="admin-tourney-squad-toggle"
+                      className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5 cursor-pointer font-display"
+                    >
+                      <Users className="w-3.5 h-3.5 text-[#ff5500]" />
+                      <span>Require 25-Man Squad</span>
+                    </label>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Players must submit up to 25 squad players upon entry for deep stats.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="admin-tourney-squad-toggle"
+                    checked={tourneyRequiresSquad}
+                    onChange={(e) => setTourneyRequiresSquad(e.target.checked)}
+                    className="w-4 h-4 accent-[#ff5500] rounded cursor-pointer"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-[#23232f]">
+                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Knockout Tie Format
+                  </label>
+                  <select
+                    id="admin-tourney-knockout-format"
+                    value={tourneyKnockoutFormat}
+                    onChange={(e) => setTourneyKnockoutFormat(e.target.value as KnockoutFormat)}
+                    className="w-full bg-[#1b1b24] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
+                  >
+                    <option value="SINGLE_MATCH">Single Match (1-Leg Elimination)</option>
+                    <option value="HOME_AWAY">Home & Away (2-Leg Aggregate)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Phase 1: Live IPL-Style Auction Configuration */}
+              <div className="p-3 rounded-xl bg-[#16161f] border border-[#2b2b38] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label
+                      htmlFor="admin-tourney-auction-toggle"
+                      className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer font-display"
+                    >
+                      <Gavel className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Live IPL-Style Auction Tournament</span>
+                    </label>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Enables zero-latency bidding floor, franchise purse system, and player categorization.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    id="admin-tourney-auction-toggle"
+                    checked={tourneyIsAuction}
+                    onChange={(e) => setTourneyIsAuction(e.target.checked)}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  />
+                </div>
+
+                {tourneyIsAuction && (
+                  <div className="pt-2 border-t border-[#23232f]">
+                    <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                      Default Franchise Purse (₹ Cr)
+                    </label>
+                    <input
+                      type="number"
+                      step="5.0"
+                      min="10.0"
+                      value={tourneyDefaultPurse}
+                      onChange={(e) => setTourneyDefaultPurse(parseFloat(e.target.value) || 100.0)}
+                      className="w-full bg-[#1b1b24] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs font-semibold focus:outline-none focus:border-amber-500"
+                    />
+                    <span className="text-[10px] text-neutral-500">
+                      Initial budget allocated to each franchise executive (e.g. ₹100.00 Cr).
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Entry Fee & Prize Pool */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Entry Fee ($)
+                  </label>
+                  <input
+                    id="admin-tourney-entry-fee"
+                    type="number"
+                    min="0"
+                    value={tourneyEntryFee}
+                    onChange={(e) => setTourneyEntryFee(Number(e.target.value))}
+                    className="w-full bg-[#18181f] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                  />
+                  <span className="text-[10px] text-neutral-500">0 = Free Registration</span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Prize Pool ($)
+                  </label>
+                  <input
+                    id="admin-tourney-prize-pool"
+                    type="number"
+                    min="0"
+                    value={tourneyPrizePool}
+                    onChange={(e) => setTourneyPrizePool(Number(e.target.value))}
+                    className="w-full bg-[#18181f] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                  />
+                </div>
+              </div>
+
+              {/* Start Date */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                  Start Date & Time *
+                </label>
+                <input
+                  id="admin-tourney-start-date"
+                  type="datetime-local"
+                  required
+                  value={tourneyStartDate}
+                  onChange={(e) => setTourneyStartDate(e.target.value)}
+                  className="w-full bg-[#18181f] text-white px-3.5 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                />
+              </div>
+
+              {/* Submit */}
+              <button
+                type="submit"
+                id="admin-create-tourney-btn"
+                disabled={actionLoading}
+                className="w-full py-3 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-lg shadow-orange-950/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? <RotateCw className="w-4 h-4 animate-spin" /> : <Flame className="w-4 h-4" />}
+                <span>Launch Tournament</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Existing Tournaments List */}
+          <div className="lg:col-span-2 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold font-display text-white">Active & Upcoming Competitions</h2>
+              <button
+                onClick={fetchTournaments}
+                className="text-xs text-neutral-400 hover:text-white flex items-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            {loadingTournaments ? (
+              <div className="p-8 text-center text-neutral-400">Loading tournaments...</div>
+            ) : tournaments.length === 0 ? (
+              <div className="p-8 rounded-xl border border-dashed border-[#2b2b35] text-center text-neutral-500">
+                No tournaments found. Create your first competition above.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {tournaments.map((t) => (
+                  <div
+                    key={t.id}
+                    className={`rounded-xl border p-5 transition-all cursor-pointer ${
+                      selectedTournamentId === t.id
+                        ? "border-[#ff5500] bg-black/50 backdrop-blur-md shadow-[0_0_20px_rgba(255,85,0,0.15)]"
+                        : "border-[#25252f] bg-black/40 backdrop-blur-md hover:border-neutral-700"
+                    }`}
+                    onClick={() => setSelectedTournamentId(t.id)}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded px-2 py-0.5 text-[10px] font-bold text-[#ff7722] bg-[#ff5500]/15 border border-[#ff5500]/30 font-display">
+                          {t.game_type}
+                        </span>
+                        {t.is_auction && (
+                          <span className="rounded px-2 py-0.5 text-[10px] font-bold text-amber-400 bg-amber-500/15 border border-amber-500/30 font-display flex items-center gap-1">
+                            <Gavel className="w-3 h-3" />
+                            AUCTION
+                          </span>
+                        )}
+                      </div>
+                      <span className="rounded px-2 py-0.5 text-[10px] font-bold text-cyan-400 bg-cyan-950/40 border border-cyan-500/30 font-display">
+                        {t.format_type || "Knockout"}
+                      </span>
+                    </div>
+
+                    <h3 className="mt-2 text-base font-bold font-display text-white line-clamp-1">{t.title}</h3>
+
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] pt-3 border-t border-[#1e1e24] text-neutral-400">
+                      <div>
+                        <span className="block text-neutral-500">Prize Pool</span>
+                        <span className="font-bold text-emerald-400">${t.prize_pool}</span>
+                      </div>
+                      <div>
+                        <span className="block text-neutral-500">Entry Fee</span>
+                        <span className="font-bold text-white">{t.entry_fee === 0 ? "FREE" : `$${t.entry_fee}`}</span>
+                      </div>
+                      <div>
+                        <span className="block text-neutral-500">Players</span>
+                        <span className="font-bold text-[#ff5500]">{t.registered_players_count || 0}</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between text-xs pt-2">
+                      <span className="text-neutral-500 text-[11px]">
+                        {new Date(t.start_date).toLocaleDateString()}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDocTournamentId(t.id);
+                            setIsDocModalOpen(true);
+                          }}
+                          className="text-cyan-400 font-semibold hover:underline text-xs flex items-center gap-1 cursor-pointer"
+                          title="View Official Tournament Dossier"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>Dossier</span>
+                        </button>
+                        {t.is_auction && (
+                          <>
+                            <Link
+                              href={`/tournaments/${t.id}/live-auction`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 hover:bg-amber-500 hover:text-black font-display font-bold text-xs uppercase flex items-center gap-1 transition-all shadow-sm cursor-pointer"
+                              title="Enter Live Auction Floor"
+                            >
+                              <Gavel className="w-3.5 h-3.5" />
+                              <span>Enter Live Auction</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedAuctionTourney(t);
+                              }}
+                              className="text-amber-400 font-semibold hover:underline text-xs flex items-center gap-1 cursor-pointer"
+                              title="Open Auction Console & Player Tiers"
+                            >
+                              <span>Console</span>
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTournamentId(t.id);
+                            setActiveTab("fixtures");
+                          }}
+                          className="text-[#ff5500] font-semibold hover:underline text-xs cursor-pointer"
+                        >
+                          Manage Draws →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 2: FIXTURE GENERATION & LIVE SCORE UPDATING                     */}
+      {/* =================================================================== */}
+      {activeTab === "fixtures" && (
+        <div className="space-y-6">
+          {/* Tournament Selection Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-[#2b2b36] bg-black/40 backdrop-blur-md">
+            <div className="flex items-center gap-3">
+              <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider font-display">
+                Selected Tournament:
+              </label>
+              <select
+                id="admin-fixture-tourney-select"
+                value={selectedTournamentId || ""}
+                onChange={(e) => setSelectedTournamentId(Number(e.target.value))}
+                className="bg-[#181820] text-white px-3 py-1.5 rounded-lg border border-[#2f2f3d] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
+              >
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.format_type}) — {t.registered_players_count} Players
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                id="admin-generate-fixtures-btn"
+                onClick={handleGenerateFixtures}
+                disabled={actionLoading || !selectedTournamentId}
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-md shadow-orange-950/40 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>Auto-Generate Draws ({selectedTourney?.format_type || "Format"})</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* Fixtures List with Live Score Editing */}
+            <div className="lg:col-span-2 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold font-display text-white">
+                  Match Schedule & Live Scores ({fixtures.length})
+                </h3>
+                <span className="text-xs text-neutral-400">
+                  Format: <span className="text-[#ff5500] font-semibold">{selectedTourney?.format_type}</span>
+                </span>
+              </div>
+
+              {loadingFixtures ? (
+                <div className="p-8 text-center text-neutral-400">Loading match fixtures...</div>
+              ) : fixtures.length === 0 ? (
+                <div className="p-8 rounded-xl border border-dashed border-[#262630] text-center space-y-3">
+                  <p className="text-sm text-neutral-400">
+                    No fixtures found for this tournament. Click &ldquo;Auto-Generate Draws&rdquo; above to pair registered
+                    competitors, or add a fixture manually below.
+                  </p>
+                  <p className="text-xs text-neutral-500">
+                    Registered players in this tournament: {registrations.length}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {fixtures.map((f) => {
+                    const isEditing = editingScoreId === f.id;
+
+                    return (
+                      <div
+                        key={f.id}
+                        className={`rounded-xl border p-4 transition-all ${
+                          f.is_completed
+                            ? "bg-[#111115] border-[#222228]"
+                            : "bg-[#14141a] border-[#2a2a35] hover:border-[#ff5500]/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between pb-2 mb-3 border-b border-[#1e1e24] text-xs">
+                          <span className="font-display font-semibold text-[#ff5500] uppercase tracking-wider text-[11px]">
+                            {f.stage} • Match #{f.id}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              f.is_completed
+                                ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
+                                : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
+                            }`}
+                          >
+                            {f.is_completed ? "Finished" : "Live / Scheduled"}
+                          </span>
+                        </div>
+
+                        {/* Players and Scores Row */}
+                        <div className="flex items-center justify-between gap-4">
+                          {/* Player 1 */}
+                          <div className="flex-1 text-right">
+                            <p className="font-bold text-white text-sm line-clamp-1">
+                              {f.player1?.username || `Player #${f.player1_id}`}
+                            </p>
+                            <p className="text-[10px] text-neutral-500">{f.player1?.game_id || "PSN: Competitor"}</p>
+                          </div>
+
+                          {/* Score Display / Inputs */}
+                          <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#0a0a0d] border border-[#23232c]">
+                            {isEditing ? (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={score1}
+                                  onChange={(e) => setScore1(Number(e.target.value))}
+                                  className="w-12 text-center bg-[#181820] text-white py-1 rounded border border-[#ff5500] font-mono font-bold text-lg"
+                                />
+                                <span className="text-neutral-500 font-bold">-</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={score2}
+                                  onChange={(e) => setScore2(Number(e.target.value))}
+                                  className="w-12 text-center bg-[#181820] text-white py-1 rounded border border-[#ff5500] font-mono font-bold text-lg"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveScore(f.id)}
+                                  className="p-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer ml-1"
+                                  title="Save Score"
+                                >
+                                  <Save className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div
+                                onClick={() => {
+                                  setEditingScoreId(f.id);
+                                  setScore1(f.player1_score || 0);
+                                  setScore2(f.player2_score || 0);
+                                }}
+                                className="cursor-pointer group flex items-center gap-2 px-2 py-1"
+                                title="Click to edit score"
+                              >
+                                <span className="font-mono font-black text-xl text-white group-hover:text-[#ff5500] transition-colors">
+                                  {f.player1_score}
+                                </span>
+                                <span className="text-neutral-500 font-bold">:</span>
+                                <span className="font-mono font-black text-xl text-white group-hover:text-[#ff5500] transition-colors">
+                                  {f.player2_score}
+                                </span>
+                                <Edit3 className="w-3.5 h-3.5 text-neutral-500 group-hover:text-white transition-colors ml-1" />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Player 2 */}
+                          <div className="flex-1 text-left">
+                            <p className="font-bold text-white text-sm line-clamp-1">
+                              {f.player2?.username || `Player #${f.player2_id}`}
+                            </p>
+                            <p className="text-[10px] text-neutral-500">{f.player2?.game_id || "PSN: Competitor"}</p>
+                          </div>
+                        </div>
+
+                        {/* Winner confirmation */}
+                        {f.verified_winner && (
+                          <p className="text-center text-[11px] text-emerald-400 mt-2 font-semibold">
+                            Winner: {f.verified_winner.username}
+                          </p>
+                        )}
+
+                        {/* Phase 3: Official Result & Events Action */}
+                        <div className="mt-3 pt-2.5 border-t border-[#1e1e28] flex items-center justify-between text-xs">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenOfficialResultModal(f)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181824] hover:bg-[#ff5500]/20 text-neutral-200 hover:text-white border border-[#2b2b3a] hover:border-[#ff5500]/50 font-display text-[11px] font-bold transition-all cursor-pointer"
+                          >
+                            <Trophy className="w-3.5 h-3.5 text-[#ff5500]" />
+                            <span>Official Result & Events</span>
+                          </button>
+
+                          {f.is_completed ? (
+                            <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" /> Official Result Recorded
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-neutral-500">
+                              Official result pending
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Manual Fixture Addition & Registered Competitor Roster */}
+            <div className="space-y-6">
+              {/* Manual Fixture Form */}
+              <div className="rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-5">
+                <h4 className="text-sm font-bold font-display text-white uppercase tracking-wider mb-3">
+                  Manual Fixture Draw
+                </h4>
+                <form onSubmit={handleCreateManualFixture} className="space-y-3">
+                  <div>
+                    <label className="block text-xs text-neutral-400 mb-1">Player 1</label>
+                    <select
+                      value={manualP1}
+                      onChange={(e) => setManualP1(e.target.value)}
+                      className="w-full bg-[#181820] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-[#ff5500]"
+                    >
+                      <option value="">Select Competitor 1</option>
+                      {registrations.map((r) => (
+                        <option key={r.user_id} value={r.user_id}>
+                          {r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.user?.game_id || "No PSN"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-neutral-400 mb-1">Player 2</label>
+                    <select
+                      value={manualP2}
+                      onChange={(e) => setManualP2(e.target.value)}
+                      className="w-full bg-[#181820] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-[#ff5500]"
+                    >
+                      <option value="">Select Competitor 2</option>
+                      {registrations.map((r) => (
+                        <option key={r.user_id} value={r.user_id}>
+                          {r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.user?.game_id || "No PSN"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-neutral-400 mb-1">Stage / Bracket Name</label>
+                    <input
+                      type="text"
+                      value={manualStage}
+                      onChange={(e) => setManualStage(e.target.value)}
+                      placeholder="e.g. Group A, Semi-Final"
+                      className="w-full bg-[#181820] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-[#ff5500]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={actionLoading || registrations.length < 2}
+                    className="w-full py-2.5 rounded-lg bg-[#ff5500] hover:bg-[#ff6611] text-white text-xs font-bold font-display uppercase tracking-wider transition-colors disabled:opacity-50"
+                  >
+                    Add Custom Match
+                  </button>
+                </form>
+              </div>
+
+              {/* Roster of Registered Players */}
+              <div className="rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-sm font-bold font-display text-white uppercase tracking-wider">
+                    Enrolled Roster ({registrations.length})
+                  </h4>
+                </div>
+
+                {registrations.length === 0 ? (
+                  <p className="text-xs text-neutral-500">No players registered yet for this tournament.</p>
+                ) : (
+                  <div className="divide-y divide-[#1e1e24] max-h-60 overflow-y-auto">
+                    {registrations.map((r) => (
+                      <div key={r.id} className="py-2 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-neutral-200">{r.user?.name || r.user?.username || `Competitor #${r.user_id}`}</span>
+                        <span className="text-[10px] text-neutral-500">{r.user?.game_id || "Gamer ID: N/A"}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 3: GLOBAL ANNOUNCEMENTS MANAGER                                 */}
+      {/* =================================================================== */}
+      {activeTab === "announcements" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Create Announcement Form */}
+          <div className="lg:col-span-1 rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-6 shadow-xl h-fit">
+            <div className="flex items-center gap-2 mb-4">
+              <Megaphone className="w-5 h-5 text-[#ff5500]" />
+              <h2 className="text-lg font-bold font-display text-white">Post Announcement</h2>
+            </div>
+
+            <form onSubmit={handlePostAnnouncement} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                  Target Scope *
+                </label>
+                <select
+                  id="admin-announcement-scope"
+                  value={announcementTourneyId}
+                  onChange={(e) => setAnnouncementTourneyId(e.target.value)}
+                  className="w-full bg-[#18181f] text-white px-3 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                >
+                  <option value="global">Global Platform (All Players & Spectators)</option>
+                  {tournaments.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Tournament: {t.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                  Broadcast Message *
+                </label>
+                <textarea
+                  id="admin-announcement-text"
+                  required
+                  rows={4}
+                  value={announcementText}
+                  onChange={(e) => setAnnouncementText(e.target.value)}
+                  placeholder="e.g. Registration closes in 1 hour. All captains must check in on WhatsApp group."
+                  className="w-full bg-[#18181f] text-white px-3.5 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                id="admin-post-announcement-btn"
+                disabled={actionLoading}
+                className="w-full py-3 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-lg shadow-orange-950/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? <RotateCw className="w-4 h-4 animate-spin" /> : <Megaphone className="w-4 h-4" />}
+                <span>Transmit Broadcast</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Announcements Feed */}
+          <div className="lg:col-span-2 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold font-display text-white">Broadcast History</h2>
+              <button
+                onClick={fetchAnnouncements}
+                className="text-xs text-neutral-400 hover:text-white flex items-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            {loadingAnnouncements ? (
+              <div className="p-8 text-center text-neutral-400">Loading broadcasts...</div>
+            ) : announcements.length === 0 ? (
+              <div className="p-8 rounded-xl border border-dashed border-[#2b2b35] text-center text-neutral-500">
+                No announcements broadcasted yet. Post your first notice above.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {announcements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md flex items-start justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-orange-500/20 px-2 py-0.5 text-[10px] font-bold text-[#ff7722] border border-orange-500/40 uppercase">
+                          {a.tournament_id ? `Tournament #${a.tournament_id}` : "Global Notice"}
+                        </span>
+                        <span className="text-neutral-500 text-xs">
+                          {new Date(a.timestamp || a.created_at || "").toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-sm text-neutral-200 leading-relaxed pt-1">{a.message}</p>
+                      <p className="text-[11px] text-neutral-500">
+                        Author: {a.admin?.username || `Admin #${a.admin_id}`}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAnnouncement(a.id)}
+                      className="text-neutral-500 hover:text-red-400 p-1.5 transition-colors cursor-pointer"
+                      title="Delete Announcement"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 4: OFFICIAL REGISTRATION DOSSIERS & MASTER ROSTERS              */}
+      {/* =================================================================== */}
+      {activeTab === "registrations" && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Header & Control Bar */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-6 rounded-2xl border border-[#2b2b36] bg-black/40 backdrop-blur-md">
+            <div>
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#ff5500]" />
+                <h2 className="text-xl font-bold font-display text-white">
+                  COMPETITOR REGISTRATION DOSSIERS
+                </h2>
+                <span className="rounded bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold text-[#ff7722] border border-orange-500/30 uppercase tracking-wider">
+                  Official Records
+                </span>
+              </div>
+              <p className="text-xs text-neutral-400 mt-1">
+                Verified player credentials, in-game IDs, availability declarations, and printable tournament rosters.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportMasterCsv}
+                className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-display font-semibold transition-all shadow-md cursor-pointer"
+                title="Download full CSV roster"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Master CSV</span>
+              </button>
+
+              {regTournamentFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDocTournamentId(Number(regTournamentFilter));
+                    setIsDocModalOpen(true);
+                  }}
+                  className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 text-white text-xs font-display font-semibold transition-all shadow-md cursor-pointer"
+                  title="View formatted printable document"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>View Tournament Dossier</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const tourneyId = regTournamentFilter === "all" ? undefined : Number(regTournamentFilter);
+                  fetchAllRegistrations(tourneyId, regSearchQuery);
+                }}
+                disabled={loadingAllRegistrations}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#181820] hover:bg-[#20202c] text-neutral-300 text-xs font-semibold border border-[#2e2e3c] transition-all cursor-pointer disabled:opacity-50"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${loadingAllRegistrations ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Metrics KPI Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md">
+              <div className="flex items-center justify-between text-neutral-400 text-xs">
+                <span>Total Enrolled</span>
+                <Users className="w-4 h-4 text-[#ff5500]" />
+              </div>
+              <div className="mt-2 text-2xl font-black font-display text-white">
+                {allRegistrations.length}
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">Verified player entries</div>
+            </div>
+
+            <div className="p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md">
+              <div className="flex items-center justify-between text-neutral-400 text-xs">
+                <span>Confirmed Ready</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="mt-2 text-2xl font-black font-display text-emerald-400">
+                {allRegistrations.filter((r) => r.is_confirmed).length}
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">Availability checked</div>
+            </div>
+
+            <div className="p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md">
+              <div className="flex items-center justify-between text-neutral-400 text-xs">
+                <span>Free Entries</span>
+                <ShieldCheck className="w-4 h-4 text-cyan-400" />
+              </div>
+              <div className="mt-2 text-2xl font-black font-display text-cyan-400">
+                {allRegistrations.filter((r) => r.payment_status === "free" || !r.payment_status).length}
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">Zero entry fee</div>
+            </div>
+
+            <div className="p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md">
+              <div className="flex items-center justify-between text-neutral-400 text-xs">
+                <span>Paid / Completed</span>
+                <DollarSign className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="mt-2 text-2xl font-black font-display text-amber-400">
+                {allRegistrations.filter((r) => r.payment_status === "completed").length}
+              </div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">Paid prize pool entries</div>
+            </div>
+          </div>
+
+          {/* Filters & Search Toolbar */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-xl border border-[#262630] bg-black/40 backdrop-blur-md">
+            {/* Tournament Selector Filter */}
+            <div className="flex items-center gap-2.5">
+              <label className="text-xs font-bold font-display uppercase tracking-wider text-neutral-400 whitespace-nowrap">
+                Tournament:
+              </label>
+              <select
+                id="admin-dossier-tourney-filter"
+                value={regTournamentFilter}
+                onChange={(e) => setRegTournamentFilter(e.target.value)}
+                className="bg-[#181820] text-white px-3 py-1.5 rounded-lg border border-[#2f2f3d] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
+              >
+                <option value="all">All Tournaments ({tournaments.length})</option>
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.game_type})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Competitor Search */}
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
+              <input
+                id="admin-dossier-search-input"
+                type="text"
+                placeholder="Search by player name, Game ID, IGN, WhatsApp, or title..."
+                value={regSearchQuery}
+                onChange={(e) => setRegSearchQuery(e.target.value)}
+                className="w-full bg-[#181820] text-white pl-9 pr-4 py-1.5 rounded-lg border border-[#2f2f3d] text-xs focus:outline-none focus:border-[#ff5500] placeholder:text-neutral-500"
+              />
+            </div>
+          </div>
+
+          {/* Master Table of Competitors */}
+          <div className="rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md overflow-hidden shadow-xl">
+            {loadingAllRegistrations ? (
+              <div className="p-12 text-center text-neutral-400 flex flex-col items-center justify-center gap-3">
+                <LoadingSpinner size="md" variant="football" label="Loading official registration dossiers..." />
+              </div>
+            ) : allRegistrations.length === 0 ? (
+              <div className="p-12 text-center text-neutral-500 space-y-2">
+                <FileText className="w-8 h-8 mx-auto text-neutral-600" />
+                <p className="text-sm font-semibold text-neutral-400">No competitor registrations found</p>
+                <p className="text-xs text-neutral-500">
+                  {regSearchQuery || regTournamentFilter !== "all"
+                    ? "Try adjusting your search criteria or tournament filter."
+                    : "No players have registered for upcoming tournaments yet."}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#181822] border-b border-[#242432] text-[11px] font-bold font-display uppercase tracking-wider text-neutral-400">
+                    <tr>
+                      <th className="px-4 py-3 text-center">#</th>
+                      <th className="px-4 py-3">Competitor Name</th>
+                      <th className="px-4 py-3">Esports Game ID</th>
+                      <th className="px-4 py-3">In-Game Name (IGN)</th>
+                      <th className="px-4 py-3">WhatsApp / Contact</th>
+                      <th className="px-4 py-3">Tournament</th>
+                      <th className="px-4 py-3 text-center">Readiness</th>
+                      <th className="px-4 py-3">Enrolled At</th>
+                      <th className="px-4 py-3 text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1e1e28]">
+                    {allRegistrations.map((r, idx) => {
+                      const tourney = tournaments.find((t) => t.id === r.tournament_id);
+                      const tourneyTitle = tourney?.title || r.tournament?.title || `Tournament #${r.tournament_id}`;
+                      const gameType = tourney?.game_type || r.tournament?.game_type || "FC";
+
+                      return (
+                        <tr key={r.id} className="hover:bg-[#16161f] transition-colors">
+                          <td className="px-4 py-3 text-center font-mono text-neutral-500 font-semibold">
+                            {idx + 1}
+                          </td>
+
+                          {/* Real Name */}
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-white">
+                              {r.player_name || r.display_player_name || "Anonymous Player"}
+                            </div>
+                            {r.user?.username && (
+                              <div className="text-[11px] text-neutral-500">
+                                @{r.user.username}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Esports Game ID */}
+                          <td className="px-4 py-3">
+                            <span className="inline-block px-2 py-0.5 rounded bg-[#181824] border border-[#2c2c3e] font-mono text-cyan-400 font-bold text-xs tracking-wide">
+                              {r.game_id || r.display_game_id || "N/A"}
+                            </span>
+                          </td>
+
+                          {/* In-Game Name (IGN) */}
+                          <td className="px-4 py-3">
+                            <div className="font-display font-bold text-white text-xs">
+                              {r.game_name || r.display_game_name || "N/A"}
+                            </div>
+                          </td>
+
+                          {/* WhatsApp / Contact */}
+                          <td className="px-4 py-3">
+                            <span className="font-mono text-neutral-300 text-xs">
+                              {r.contact_number || r.display_contact_number || "—"}
+                            </span>
+                          </td>
+
+                          {/* Tournament */}
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-neutral-200 line-clamp-1 max-w-[180px]">
+                              {tourneyTitle}
+                            </div>
+                            <span className="inline-block mt-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-[#ff7722] bg-[#ff5500]/15 border border-[#ff5500]/30 font-display">
+                              {gameType}
+                            </span>
+                          </td>
+
+                          {/* Availability Confirmation */}
+                          <td className="px-4 py-3 text-center">
+                            {r.is_confirmed ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-950/60 text-emerald-400 border border-emerald-500/40">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>READY</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-950/60 text-amber-400 border border-amber-500/40">
+                                <AlertCircle className="w-3 h-3" />
+                                <span>PENDING</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Registered Date */}
+                          <td className="px-4 py-3 text-neutral-400 text-[11px] whitespace-nowrap">
+                            {r.registration_date
+                              ? new Date(r.registration_date).toLocaleDateString()
+                              : "N/A"}
+                          </td>
+
+                          {/* Actions: Dossier & Dismiss */}
+                          <td className="px-4 py-3 text-center">
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedDocTournamentId(r.tournament_id);
+                                  setIsDocModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a1a24] hover:bg-[#222232] text-cyan-400 hover:text-cyan-300 border border-[#2b2b3a] text-xs font-semibold transition-all cursor-pointer"
+                                title="View official printable roster dossier"
+                              >
+                                <FileText className="w-3 h-3" />
+                                <span>Dossier</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDismissRegistration(
+                                    r.tournament_id,
+                                    r.user_id,
+                                    r.player_name || r.display_player_name || "Competitor"
+                                  )
+                                }
+                                disabled={dismissingUserId === r.user_id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-red-300 border border-red-800/40 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                                title="Dismiss / Revoke competitor from tournament"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{dismissingUserId === r.user_id ? "..." : "Dismiss"}</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Platform Statistics Management Section */}
+      {activeTab === "stats" && (
+        <div className="space-y-8 animate-fade-in">
+          {/* Section Header Card */}
+          <div className="rounded-2xl border border-[#23232b] bg-black/40 backdrop-blur-md p-6 sm:p-8 relative overflow-hidden shadow-2xl">
+            <div className="pointer-events-none absolute -top-24 -right-24 h-56 w-56 rounded-full bg-[#ff5500]/10 blur-3xl" />
+            
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff5500]/20 to-[#ff2200]/10 border border-[#ff5500]/40 text-[#ff5500] shadow-[0_0_20px_rgba(255,85,0,0.2)]">
+                  <BarChart3 className="h-6 w-6" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-xl sm:text-2xl font-black font-display text-white tracking-wide uppercase">
+                      Platform Statistics Management
+                    </h2>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-500/40 px-2.5 py-0.5 text-[10px] font-bold font-display uppercase tracking-wider">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping" />
+                      Live Sync
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-neutral-400">
+                    Manually manage and publish headline statistics displayed across the public homepage hero banner.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  id="admin-refresh-stats-btn"
+                  onClick={fetchStats}
+                  disabled={loadingStats || savingStats}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#181820] hover:bg-[#20202c] border border-[#2d2d3c] text-xs font-bold text-neutral-200 hover:text-white transition-all cursor-pointer disabled:opacity-50"
+                  title="Reload current database values"
+                >
+                  <RotateCw className={`w-3.5 h-3.5 ${loadingStats ? "animate-spin text-[#ff5500]" : ""}`} />
+                  <span>{loadingStats ? "Fetching..." : "Refresh Live"}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Live Hero Strip Preview */}
+            <div className="mt-8 pt-6 border-t border-[#1e1e26]">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-neutral-300 font-display uppercase tracking-wider">
+                  <Sparkles className="w-3.5 h-3.5 text-[#ffaa00]" />
+                  <span>Real-Time Homepage Hero Strip Preview</span>
+                </div>
+                {stats?.updated_at && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-neutral-400">
+                    <Clock className="w-3 h-3 text-neutral-500" />
+                    <span>Last updated: {new Date(stats.updated_at).toLocaleString()}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Strip Preview Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 rounded-2xl border border-[#23232b] bg-black/40 backdrop-blur-md p-4 sm:p-5 shadow-inner">
+                {/* 1. Prize Money Card */}
+                <div className="flex flex-col items-center p-3 rounded-xl bg-black/30 border border-[#22222c] relative overflow-hidden group">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                    <Trophy className="h-3.5 w-3.5 text-[#ffaa00]" />
+                    Prize Money Paid
+                  </div>
+                  <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
+                    ${Number(prizeMoneyInput || 0).toLocaleString()}+
+                  </div>
+                  <div className="text-[11px] text-[#ff7722] mt-0.5">Instant Crypto/Bank Payouts</div>
+                </div>
+
+                {/* 2. Active Competitors Card */}
+                <div className="flex flex-col items-center p-3 rounded-xl bg-black/30 border border-[#22222c] relative overflow-hidden group">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                    <Users className="h-3.5 w-3.5 text-[#ff5500]" />
+                    Active Competitors
+                  </div>
+                  <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
+                    {Number(competitorsInput || 0).toLocaleString()}+
+                  </div>
+                  <div className="text-[11px] text-neutral-400 mt-0.5">Registered Gamers</div>
+                </div>
+
+                {/* 3. Tournaments Hosted Card */}
+                <div className="flex flex-col items-center p-3 rounded-xl bg-black/30 border border-[#22222c] relative overflow-hidden group">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                    <Gamepad2 className="h-3.5 w-3.5 text-[#00e5ff]" />
+                    Tournaments Hosted
+                  </div>
+                  <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
+                    {Number(tournamentsInput || 0).toLocaleString()}+
+                  </div>
+                  <div className="text-[11px] text-neutral-400 mt-0.5">FC & PES Seasons</div>
+                </div>
+
+                {/* 4. Fair Play Rate Card */}
+                <div className="flex flex-col items-center p-3 rounded-xl bg-black/30 border border-[#22222c] relative overflow-hidden group">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-400 uppercase tracking-wider">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    Fair Play Rate
+                  </div>
+                  <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
+                    99.8%
+                  </div>
+                  <div className="text-[11px] text-emerald-400 mt-0.5">Referee Verified</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Edit Form Card */}
+          <div className="rounded-2xl border border-[#23232b] bg-black/40 backdrop-blur-md p-6 sm:p-8 shadow-2xl relative">
+            <div className="mb-6">
+              <h3 className="text-lg font-bold font-display text-white uppercase tracking-wider flex items-center gap-2">
+                <Edit3 className="w-4 h-4 text-[#ff5500]" />
+                <span>Configure Community Metrics</span>
+              </h3>
+              <p className="text-xs text-neutral-400 mt-1">
+                Enter revised totals below and click &quot;Publish Statistics&quot; to push updates immediately to the public homepage.
+              </p>
+            </div>
+
+            <form onSubmit={handleSaveStats} className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {/* Field 1: Total Prize Money */}
+                <div className="space-y-2">
+                  <label
+                    htmlFor="stat-total-prize-money"
+                    className="block text-xs font-bold font-display text-neutral-300 uppercase tracking-wider"
+                  >
+                    Total Prize Money ($ USD)
+                  </label>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#ffaa00]">
+                      <DollarSign className="h-4 w-4" />
+                    </div>
+                    <input
+                      id="stat-total-prize-money"
+                      name="total_prize_money"
+                      type="number"
+                      step="any"
+                      min="0"
+                      required
+                      value={prizeMoneyInput}
+                      onChange={(e) => setPrizeMoneyInput(e.target.value)}
+                      placeholder="e.g. 25000"
+                      className="w-full rounded-xl border border-[#2a2a35] bg-[#0e0e12] pl-10 pr-4 py-3 text-sm text-white placeholder-neutral-500 focus:border-[#ff5500] focus:ring-1 focus:ring-[#ff5500] focus:outline-none transition-all"
+                    />
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    Current Live: <span className="text-white font-semibold">${Number(stats?.total_prize_money || 0).toLocaleString()}</span>
+                  </p>
+                  {/* Preset quick adjustments */}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[1000, 5000, 10000].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() => setPrizeMoneyInput((prev) => (Number(prev) || 0) + inc)}
+                        className="px-2 py-1 rounded-md bg-[#1a1a24] hover:bg-[#222232] text-neutral-300 text-[10px] font-semibold border border-[#2b2b3a] transition-colors"
+                      >
+                        +${inc.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Field 2: Active Competitors */}
+                <div className="space-y-2">
+                  <label
+                    htmlFor="stat-active-competitors"
+                    className="block text-xs font-bold font-display text-neutral-300 uppercase tracking-wider"
+                  >
+                    Active Competitors
+                  </label>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#ff5500]">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <input
+                      id="stat-active-competitors"
+                      name="active_competitors"
+                      type="number"
+                      step="1"
+                      min="0"
+                      required
+                      value={competitorsInput}
+                      onChange={(e) => setCompetitorsInput(e.target.value)}
+                      placeholder="e.g. 12400"
+                      className="w-full rounded-xl border border-[#2a2a35] bg-[#0e0e12] pl-10 pr-4 py-3 text-sm text-white placeholder-neutral-500 focus:border-[#ff5500] focus:ring-1 focus:ring-[#ff5500] focus:outline-none transition-all"
+                    />
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    Current Live: <span className="text-white font-semibold">{Number(stats?.active_competitors || 0).toLocaleString()}</span>
+                  </p>
+                  {/* Preset quick adjustments */}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[100, 500, 1000].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() => setCompetitorsInput((prev) => (Number(prev) || 0) + inc)}
+                        className="px-2 py-1 rounded-md bg-[#1a1a24] hover:bg-[#222232] text-neutral-300 text-[10px] font-semibold border border-[#2b2b3a] transition-colors"
+                      >
+                        +{inc.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Field 3: Tournaments Hosted */}
+                <div className="space-y-2">
+                  <label
+                    htmlFor="stat-tournaments-hosted"
+                    className="block text-xs font-bold font-display text-neutral-300 uppercase tracking-wider"
+                  >
+                    Tournaments Hosted
+                  </label>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#00e5ff]">
+                      <Gamepad2 className="h-4 w-4" />
+                    </div>
+                    <input
+                      id="stat-tournaments-hosted"
+                      name="tournaments_hosted"
+                      type="number"
+                      step="1"
+                      min="0"
+                      required
+                      value={tournamentsInput}
+                      onChange={(e) => setTournamentsInput(e.target.value)}
+                      placeholder="e.g. 180"
+                      className="w-full rounded-xl border border-[#2a2a35] bg-[#0e0e12] pl-10 pr-4 py-3 text-sm text-white placeholder-neutral-500 focus:border-[#ff5500] focus:ring-1 focus:ring-[#ff5500] focus:outline-none transition-all"
+                    />
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    Current Live: <span className="text-white font-semibold">{Number(stats?.tournaments_hosted || 0).toLocaleString()}</span>
+                  </p>
+                  {/* Preset quick adjustments */}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[1, 5, 10].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() => setTournamentsInput((prev) => (Number(prev) || 0) + inc)}
+                        className="px-2 py-1 rounded-md bg-[#1a1a24] hover:bg-[#222232] text-neutral-300 text-[10px] font-semibold border border-[#2b2b3a] transition-colors"
+                      >
+                        +{inc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Action Controls */}
+              <div className="pt-6 border-t border-[#1e1e26] flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div className="text-xs text-neutral-400 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span>Updates are executed through protected endpoint <code className="text-neutral-300">PUT /api/admin/settings/stats</code></span>
+                </div>
+
+                <div className="flex items-center gap-3 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={handleResetStats}
+                    disabled={savingStats || loadingStats}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#16161c] hover:bg-[#1e1e26] border border-[#2a2a35] text-xs font-bold text-neutral-300 hover:text-white transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span>Reset Changes</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    id="admin-save-stats-btn"
+                    disabled={savingStats || loadingStats}
+                    aria-busy={savingStats}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#ff3300] to-[#ff6600] hover:from-[#ff4400] hover:to-[#ff7700] text-xs font-bold text-white uppercase tracking-wider font-display shadow-[0_0_20px_rgba(255,85,0,0.4)] transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {savingStats ? (
+                      <>
+                        <LoadingSpinner size="sm" variant="football" />
+                        <span>Publishing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Publish Statistics</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Official Roster Document Modal (Printable / PDF / CSV) */}
+      <RosterDocumentModal
+        isOpen={isDocModalOpen}
+        tournamentId={selectedDocTournamentId}
+        onClose={() => {
+          setIsDocModalOpen(false);
+          setSelectedDocTournamentId(null);
+        }}
+        onDismissSuccess={() => {
+          const tourneyFilterId =
+            regTournamentFilter !== "all" ? Number(regTournamentFilter) : undefined;
+          fetchAllRegistrations(tourneyFilterId, regSearchQuery);
+          if (selectedTournamentId) {
+            fetchFixtures(selectedTournamentId);
+          }
+        }}
+      />
+
+      {/* Phase 3: Official Match Result & Events Entry Modal */}
+      {isOfficialModalOpen && officialFixture && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-fade-in overflow-y-auto">
+          <div
+            className="relative w-full max-w-2xl rounded-2xl border border-[#ff5500]/50 bg-[#101016] p-6 shadow-[0_0_60px_rgba(255,85,0,0.3)] space-y-5 my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between pb-3 border-b border-[#22222d]">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#ff5500] font-display">
+                  Official Match Reporting • Match #{officialFixture.id}
+                </span>
+                <h3 className="text-xl font-display font-black text-white">
+                  Enter Official Match Result
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  {officialFixture.stage} • Official referee score & match events (goals, yellow/red cards).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOfficialModalOpen(false)}
+                className="p-1.5 rounded-lg bg-[#181822] text-neutral-400 hover:text-white border border-[#2c2c3a] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {loadingOfficialSheet ? (
+              <div className="p-12 text-center text-neutral-400 flex flex-col items-center justify-center gap-3">
+                <LoadingSpinner size="md" variant="stadium" label="Loading competitor rosters and 25-man squad data..." />
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {/* Score Input Banner */}
+                <div className="p-4 rounded-xl bg-[#14141e] border border-[#252535] flex items-center justify-around gap-4">
+                  {/* Home */}
+                  <div className="text-center flex-1">
+                    <p className="font-bold text-white text-sm line-clamp-1">
+                      {officialFixture.player1?.username || `Player #${officialFixture.player1_id}`}
+                    </p>
+                    <p className="text-[10px] text-neutral-500 mb-2 font-mono">
+                      {officialSheet?.home_squad?.squad_name || "Home Competitor"}
+                    </p>
+                    <input
+                      type="number"
+                      min="0"
+                      value={officialScore1}
+                      onChange={(e) => setOfficialScore1(Number(e.target.value))}
+                      className="w-16 h-12 text-center bg-[#0d0d12] text-white rounded-xl border border-[#ff5500] font-mono font-black text-2xl mx-auto block"
+                    />
+                  </div>
+
+                  <div className="font-display font-black text-neutral-600 text-xl">VS</div>
+
+                  {/* Away */}
+                  <div className="text-center flex-1">
+                    <p className="font-bold text-white text-sm line-clamp-1">
+                      {officialFixture.player2?.username || `Player #${officialFixture.player2_id}`}
+                    </p>
+                    <p className="text-[10px] text-neutral-500 mb-2 font-mono">
+                      {officialSheet?.away_squad?.squad_name || "Away Competitor"}
+                    </p>
+                    <input
+                      type="number"
+                      min="0"
+                      value={officialScore2}
+                      onChange={(e) => setOfficialScore2(Number(e.target.value))}
+                      className="w-16 h-12 text-center bg-[#0d0d12] text-white rounded-xl border border-[#ff5500] font-mono font-black text-2xl mx-auto block"
+                    />
+                  </div>
+                </div>
+
+                {/* Match Events Builder */}
+                <div className="space-y-3 p-4 rounded-xl bg-[#14141e] border border-[#252535]">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider font-display flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#ff5500]" />
+                      Assign Match Events (Goals & Cards)
+                    </h4>
+                    <span className="text-[10px] text-neutral-400 font-mono">
+                      {officialEvents.length} events logged
+                    </span>
+                  </div>
+
+                  {/* Event input controls */}
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    {/* Event Type */}
+                    <div>
+                      <label className="block text-[10px] uppercase font-semibold text-neutral-400 mb-1">
+                        Event Type
+                      </label>
+                      <select
+                        value={eventType}
+                        onChange={(e) => setEventType(e.target.value as MatchEventType)}
+                        className="w-full bg-[#181822] text-white px-2.5 py-2 rounded-lg border border-[#2b2b3a] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
+                      >
+                        <option value="GOAL">⚽ Goal</option>
+                        <option value="YELLOW_CARD">🟨 Yellow Card</option>
+                        <option value="RED_CARD">🟥 Red Card</option>
+                      </select>
+                    </div>
+
+                    {/* Squad Player Selection */}
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] uppercase font-semibold text-neutral-400 mb-1">
+                        Player (25-Man Squad)
+                      </label>
+                      <select
+                        value={eventPlayerId}
+                        onChange={(e) => setEventPlayerId(e.target.value)}
+                        className="w-full bg-[#181822] text-white px-2.5 py-2 rounded-lg border border-[#2b2b3a] text-xs focus:outline-none focus:border-[#ff5500]"
+                      >
+                        <option value="">-- Unassigned / General --</option>
+                        {officialSheet?.home_squad && (
+                          <optgroup label={`${officialFixture.player1?.username || "Home"} (${officialSheet.home_squad.squad_name || "Squad"})`}>
+                            {officialSheet.home_squad.players.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.player_name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {officialSheet?.away_squad && (
+                          <optgroup label={`${officialFixture.player2?.username || "Away"} (${officialSheet.away_squad.squad_name || "Squad"})`}>
+                            {officialSheet.away_squad.players.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.player_name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    {/* Minute & Add */}
+                    <div>
+                      <label className="block text-[10px] uppercase font-semibold text-neutral-400 mb-1">
+                        Minute & Add
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          max="130"
+                          placeholder="Min"
+                          value={eventMinute}
+                          onChange={(e) => setEventMinute(e.target.value)}
+                          className="w-16 bg-[#181822] text-white px-2 py-2 rounded-lg border border-[#2b2b3a] text-xs text-center font-mono focus:outline-none focus:border-[#ff5500]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddOfficialEvent}
+                          className="flex-1 py-2 bg-[#ff5500] hover:bg-[#ff6611] text-white rounded-lg text-xs font-bold font-display cursor-pointer"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Logged Events Table */}
+                  {officialEvents.length > 0 ? (
+                    <div className="border border-[#252535] rounded-xl overflow-hidden bg-[#0d0d12]">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#151520] text-neutral-400 uppercase text-[10px] font-semibold border-b border-[#252535]">
+                          <tr>
+                            <th className="py-2 px-3 w-16 text-center">Min</th>
+                            <th className="py-2 px-3 w-28">Type</th>
+                            <th className="py-2 px-3">Player</th>
+                            <th className="py-2 px-3 w-16 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1e1e2c]">
+                          {officialEvents.map((evt, idx) => {
+                            let pName = "Unassigned";
+                            let teamName = "";
+                            const allPlayers = [
+                              ...(officialSheet?.home_squad?.players || []),
+                              ...(officialSheet?.away_squad?.players || []),
+                            ];
+                            const found = allPlayers.find((p) => p.id === evt.squad_player_id);
+                            if (found) {
+                              pName = found.player_name;
+                              if (officialSheet?.home_squad?.players.some((p) => p.id === found.id)) {
+                                teamName = officialFixture.player1?.username || "Home";
+                              } else {
+                                teamName = officialFixture.player2?.username || "Away";
+                              }
+                            }
+
+                            return (
+                              <tr key={idx} className="hover:bg-neutral-900/50">
+                                <td className="py-2 px-3 text-center font-mono text-neutral-400 font-bold">
+                                  {evt.minute ? `${evt.minute}'` : "--"}
+                                </td>
+                                <td className="py-2 px-3 font-semibold">
+                                  {evt.event_type === "GOAL" && (
+                                    <span className="text-emerald-400 flex items-center gap-1">⚽ Goal</span>
+                                  )}
+                                  {evt.event_type === "YELLOW_CARD" && (
+                                    <span className="text-yellow-400 flex items-center gap-1">🟨 Yellow</span>
+                                  )}
+                                  {evt.event_type === "RED_CARD" && (
+                                    <span className="text-red-400 flex items-center gap-1">🟥 Red</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 font-bold text-white">
+                                  {pName} {teamName && <span className="text-[10px] text-neutral-400 font-normal">({teamName})</span>}
+                                </td>
+                                <td className="py-2 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveOfficialEvent(idx)}
+                                    className="text-neutral-500 hover:text-red-400 text-xs cursor-pointer font-bold"
+                                  >
+                                    Remove
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-3 text-center rounded-lg border border-dashed border-[#282838] text-[11px] text-neutral-500">
+                      No match events added yet. Select event type and player from the 25-man squad above.
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer buttons */}
+                <div className="pt-3 flex items-center justify-end gap-3 border-t border-[#22222d]">
+                  <button
+                    type="button"
+                    onClick={() => setIsOfficialModalOpen(false)}
+                    disabled={submittingOfficialResult}
+                    className="px-4 py-2 rounded-xl bg-[#161622] hover:bg-[#20202e] text-xs font-bold text-neutral-300 font-display transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitOfficialResult}
+                    disabled={submittingOfficialResult}
+                    className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display text-xs font-bold uppercase tracking-wider shadow-lg shadow-orange-950/40 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingOfficialResult ? (
+                      <RotateCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
+                    )}
+                    <span>Confirm Official Result</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Auction Admin Console Modal */}
+      {selectedAuctionTourney && (
+        <AuctionAdminModal
+          isOpen={!!selectedAuctionTourney}
+          tournament={selectedAuctionTourney}
+          onClose={() => setSelectedAuctionTourney(null)}
+          onSuccess={() => fetchTournaments()}
+        />
+      )}
+    </div>
+  );
+};
+
+export default AdminDashboard;

@@ -1,0 +1,929 @@
+"""
+Auction Tournaments API and Real-Time WebSocket Router.
+========================================================
+Supports:
+- Franchise creation, updates, and purse balance management.
+- Player categorization (COMMON, EPIC, LEGENDARY, SURPRISE) and base price assignment.
+- Real-time bidding floor WebSocket at /api/ws/auction/{tournament_id}
+  with asyncio.Lock race condition prevention and instant state broadcasts.
+"""
+
+from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any
+import logging
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    status,
+    WebSocket,
+    WebSocketDisconnect,
+    Query,
+)
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from app.db.session import get_db, SessionLocal
+from app.api.deps import get_current_user, require_admin
+from app.models.user import User, UserRole
+from app.models.tournament import Tournament
+from app.models.registration import Registration, AuctionTier, AuctionStatus
+from app.models.auction_franchise import AuctionFranchise
+from app.core.security import decode_access_token
+from app.core.auction_engine import (
+    auction_manager,
+    calculate_next_bid,
+    get_bid_increment,
+)
+from app.schemas.auction import (
+    AuctionFranchiseCreate,
+    AuctionFranchiseUpdate,
+    AuctionFranchiseResponse,
+    PlayerAuctionTierUpdate,
+    BatchPlayerAuctionTierUpdate,
+    AuctionPlayerResponse,
+    AuctionRoomState,
+)
+
+logger = logging.getLogger("auction_api")
+
+router = APIRouter(prefix="", tags=["Auction Tournaments"])
+
+
+def get_db_session() -> Session:
+    from app.main import app
+    if get_db in app.dependency_overrides:
+        override = app.dependency_overrides[get_db]
+        return next(override())
+    return SessionLocal()
+
+
+# --------------------------------------------------------------------------
+# Helper: Format player response
+# --------------------------------------------------------------------------
+def _format_auction_player(reg: Registration) -> AuctionPlayerResponse:
+    franchise_name = reg.sold_to_franchise.team_name if reg.sold_to_franchise else None
+    franchise_code = reg.sold_to_franchise.team_short_code if reg.sold_to_franchise else None
+    return AuctionPlayerResponse(
+        id=reg.id,
+        user_id=reg.user_id,
+        tournament_id=reg.tournament_id,
+        player_name=reg.display_player_name,
+        name=reg.display_player_name,
+        full_name=reg.display_player_name,
+        game_id=reg.display_game_id,
+        game_name=reg.display_game_name,
+        contact_number=reg.display_contact_number,
+        auction_tier=reg.auction_tier,
+        base_price=reg.base_price or 0.20,
+        sold_to_franchise_id=reg.sold_to_franchise_id,
+        sold_to_franchise_name=franchise_name,
+        sold_to_franchise_code=franchise_code,
+        sold_price=reg.sold_price,
+        auction_status=reg.auction_status or AuctionStatus.PENDING,
+        ovr_rating=getattr(reg, "ovr_rating", None) or 75,
+    )
+
+
+# ==========================================================================
+# 1. Franchise Management Endpoints
+# ==========================================================================
+@router.get(
+    "/tournaments/{tournament_id}/auction/franchises",
+    response_model=List[AuctionFranchiseResponse],
+    summary="Get all franchises for an auction tournament",
+)
+def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    franchises = (
+        db.query(AuctionFranchise)
+        .filter(AuctionFranchise.tournament_id == tournament_id)
+        .all()
+    )
+
+    results = []
+    for f in franchises:
+        players_count = (
+            db.query(func.count(Registration.id))
+            .filter(Registration.sold_to_franchise_id == f.id)
+            .scalar()
+            or 0
+        )
+        owner_name = f.owner.name if f.owner else None
+        owner_username = f.owner.username if f.owner else None
+
+        results.append(
+            AuctionFranchiseResponse(
+                id=f.id,
+                tournament_id=f.tournament_id,
+                team_name=f.team_name,
+                team_short_code=f.team_short_code,
+                team_logo_url=f.team_logo_url,
+                purse_balance=round(f.purse_balance, 2),
+                initial_purse=round(f.initial_purse, 2),
+                owner_id=f.owner_id,
+                created_at=f.created_at,
+                players_count=players_count,
+                owner_name=owner_name,
+                owner_username=owner_username,
+            )
+        )
+    return results
+
+
+@router.post(
+    "/tournaments/{tournament_id}/auction/franchises",
+    response_model=AuctionFranchiseResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an auction franchise (Admin only)",
+)
+def create_auction_franchise(
+    tournament_id: int,
+    payload: AuctionFranchiseCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    # If owner_id is specified, verify user exists
+    if payload.owner_id:
+        owner = db.query(User).filter(User.id == payload.owner_id).first()
+        if not owner:
+            raise HTTPException(status_code=404, detail="Franchise owner user not found")
+
+    purse = payload.purse_balance if payload.purse_balance is not None else tourney.default_purse or 100.0
+
+    franchise = AuctionFranchise(
+        tournament_id=tournament_id,
+        team_name=payload.team_name.strip(),
+        team_short_code=payload.team_short_code.strip().upper(),
+        team_logo_url=payload.team_logo_url,
+        purse_balance=round(purse, 2),
+        initial_purse=round(purse, 2),
+        owner_id=payload.owner_id,
+    )
+    db.add(franchise)
+    db.commit()
+    db.refresh(franchise)
+
+    owner_name = franchise.owner.name if franchise.owner else None
+    owner_username = franchise.owner.username if franchise.owner else None
+
+    return AuctionFranchiseResponse(
+        id=franchise.id,
+        tournament_id=franchise.tournament_id,
+        team_name=franchise.team_name,
+        team_short_code=franchise.team_short_code,
+        team_logo_url=franchise.team_logo_url,
+        purse_balance=franchise.purse_balance,
+        initial_purse=franchise.initial_purse,
+        owner_id=franchise.owner_id,
+        created_at=franchise.created_at,
+        players_count=0,
+        owner_name=owner_name,
+        owner_username=owner_username,
+    )
+
+
+@router.put(
+    "/tournaments/{tournament_id}/auction/franchises/{franchise_id}",
+    response_model=AuctionFranchiseResponse,
+    summary="Update an auction franchise (Admin only)",
+)
+def update_auction_franchise(
+    tournament_id: int,
+    franchise_id: int,
+    payload: AuctionFranchiseUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    franchise = (
+        db.query(AuctionFranchise)
+        .filter(
+            AuctionFranchise.id == franchise_id,
+            AuctionFranchise.tournament_id == tournament_id,
+        )
+        .first()
+    )
+    if not franchise:
+        raise HTTPException(status_code=404, detail="Franchise not found")
+
+    if payload.team_name is not None:
+        franchise.team_name = payload.team_name.strip()
+    if payload.team_short_code is not None:
+        franchise.team_short_code = payload.team_short_code.strip().upper()
+    if payload.team_logo_url is not None:
+        franchise.team_logo_url = payload.team_logo_url
+    if payload.purse_balance is not None:
+        franchise.purse_balance = round(payload.purse_balance, 2)
+    if payload.owner_id is not None:
+        if payload.owner_id > 0:
+            owner = db.query(User).filter(User.id == payload.owner_id).first()
+            if not owner:
+                raise HTTPException(status_code=404, detail="Owner user not found")
+            franchise.owner_id = owner.id
+        else:
+            franchise.owner_id = None
+
+    db.commit()
+    db.refresh(franchise)
+
+    players_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.sold_to_franchise_id == franchise.id)
+        .scalar()
+        or 0
+    )
+
+    return AuctionFranchiseResponse(
+        id=franchise.id,
+        tournament_id=franchise.tournament_id,
+        team_name=franchise.team_name,
+        team_short_code=franchise.team_short_code,
+        team_logo_url=franchise.team_logo_url,
+        purse_balance=franchise.purse_balance,
+        initial_purse=franchise.initial_purse,
+        owner_id=franchise.owner_id,
+        created_at=franchise.created_at,
+        players_count=players_count,
+        owner_name=franchise.owner.name if franchise.owner else None,
+        owner_username=franchise.owner.username if franchise.owner else None,
+    )
+
+
+@router.delete(
+    "/tournaments/{tournament_id}/auction/franchises/{franchise_id}",
+    summary="Delete an auction franchise (Admin only)",
+)
+def delete_auction_franchise(
+    tournament_id: int,
+    franchise_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    franchise = (
+        db.query(AuctionFranchise)
+        .filter(
+            AuctionFranchise.id == franchise_id,
+            AuctionFranchise.tournament_id == tournament_id,
+        )
+        .first()
+    )
+    if not franchise:
+        raise HTTPException(status_code=404, detail="Franchise not found")
+
+    # Reset any players sold to this franchise
+    db.query(Registration).filter(Registration.sold_to_franchise_id == franchise_id).update({
+        Registration.sold_to_franchise_id: None,
+        Registration.sold_price: None,
+        Registration.auction_status: AuctionStatus.PENDING,
+    })
+
+    db.delete(franchise)
+    db.commit()
+    return {"message": "Franchise deleted successfully"}
+
+
+# ==========================================================================
+# 2. Player Categorization & Base Price Endpoints (Phase 1)
+# ==========================================================================
+@router.get(
+    "/tournaments/{tournament_id}/auction/players",
+    response_model=List[AuctionPlayerResponse],
+    summary="List all registered players for auction drafting with tiers",
+)
+def get_auction_players(
+    tournament_id: int,
+    tier: Optional[AuctionTier] = None,
+    status: Optional[AuctionStatus] = None,
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(Registration)
+        .filter(Registration.tournament_id == tournament_id)
+        .order_by(Registration.id.asc())
+    )
+    if tier:
+        query = query.filter(Registration.auction_tier == tier)
+    if status:
+        query = query.filter(Registration.auction_status == status)
+
+    registrations = query.all()
+    return [_format_auction_player(r) for r in registrations]
+
+
+@router.put(
+    "/admin/tournaments/{tournament_id}/auction/players/batch",
+    response_model=List[AuctionPlayerResponse],
+    summary="Batch categorize players into auction tiers and set base prices (Admin only)",
+)
+def batch_update_player_auction_tiers(
+    tournament_id: int,
+    payload: BatchPlayerAuctionTierUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    updated = []
+    for item in payload.players:
+        reg = (
+            db.query(Registration)
+            .filter(
+                Registration.id == item.registration_id,
+                Registration.tournament_id == tournament_id,
+            )
+            .first()
+        )
+        if reg:
+            reg.auction_tier = item.auction_tier
+            reg.base_price = round(item.base_price, 2)
+            updated.append(reg)
+
+    db.commit()
+    for r in updated:
+        db.refresh(r)
+    return [_format_auction_player(r) for r in updated]
+
+
+@router.put(
+    "/admin/tournaments/{tournament_id}/auction/players/{registration_id}",
+    response_model=AuctionPlayerResponse,
+    summary="Update tier and base price for a single player (Admin only)",
+)
+def update_player_auction_tier(
+    tournament_id: int,
+    registration_id: int,
+    payload: PlayerAuctionTierUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    reg = (
+        db.query(Registration)
+        .filter(
+            Registration.id == registration_id,
+            Registration.tournament_id == tournament_id,
+        )
+        .first()
+    )
+    if not reg:
+        raise HTTPException(status_code=404, detail="Player registration not found")
+
+    reg.auction_tier = payload.auction_tier
+    reg.base_price = round(payload.base_price, 2)
+    db.commit()
+    db.refresh(reg)
+    return _format_auction_player(reg)
+
+
+# ==========================================================================
+# 3. Auction Room Live State (REST Initial Load)
+# ==========================================================================
+@router.get(
+    "/tournaments/{tournament_id}/auction/state",
+    response_model=AuctionRoomState,
+    summary="Fetch current live auction floor state",
+)
+def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    room = auction_manager.get_room(tournament_id)
+    franchises = get_auction_franchises(tournament_id, db)
+
+    curr_player_resp = None
+    if room.current_player:
+        reg = db.query(Registration).filter_by(id=room.current_player["id"]).first()
+        if reg:
+            curr_player_resp = _format_auction_player(reg)
+
+    return AuctionRoomState(
+        tournament_id=tourney.id,
+        tournament_title=tourney.title,
+        is_auction=tourney.is_auction,
+        status=room.status,
+        current_player=curr_player_resp,
+        current_bid=round(room.current_bid, 2),
+        next_bid=round(room.next_bid, 2),
+        highest_bidder_franchise=room.highest_bidder_franchise,
+        active_warning=room.active_warning,
+        spectator_count=room.get_spectator_count(),
+        franchises=franchises,
+        bid_history=room.bid_history[-20:],
+    )
+
+
+# ==========================================================================
+# 4. Real-Time WebSocket Engine (Phases 2 & 3)
+# ==========================================================================
+@router.websocket("/ws/auction/{tournament_id}")
+async def auction_websocket_endpoint(
+    websocket: WebSocket,
+    tournament_id: int,
+    token: Optional[str] = Query(None),
+    username: Optional[str] = Query(None),
+):
+    """
+    Real-Time WebSocket Engine for Live IPL-Style Player Auction.
+    URL: /api/ws/auction/{tournament_id}?token=<jwt_token>&username=<optional_ign>
+    """
+    default_spectator_name = (
+        username.strip()
+        if username and username.strip()
+        else f"Spectator #{abs(hash(str(id(websocket)))) % 1000:03d}"
+    )
+
+    user_info = {
+        "user_id": None,
+        "username": default_spectator_name,
+        "role": "SPECTATOR",
+        "franchise_id": None,
+        "franchise_name": None,
+        "franchise_code": None,
+    }
+
+    # Resolve token from query string or headers
+    if token:
+        payload = decode_access_token(token)
+        if payload and "sub" in payload:
+            user_id = payload["sub"]
+            db = get_db_session()
+            try:
+                user = db.query(User).filter(User.id == int(user_id)).first()
+                if user:
+                    user_info["user_id"] = user.id
+                    user_info["username"] = user.username or user.game_id or user.name or f"User #{user.id}"
+
+                    # Check if user owns a franchise in this tournament
+                    franchise = (
+                        db.query(AuctionFranchise)
+                        .filter(
+                            AuctionFranchise.tournament_id == tournament_id,
+                            AuctionFranchise.owner_id == user.id,
+                        )
+                        .first()
+                    )
+
+                    # Determine Role: HOST (Admin), BUILDER (Executive Franchise Owner), or SPECTATOR
+                    if user.role == UserRole.ADMIN:
+                        user_info["role"] = "HOST"
+                        if franchise:
+                            user_info["franchise_id"] = franchise.id
+                            user_info["franchise_name"] = franchise.team_name
+                            user_info["franchise_code"] = franchise.team_short_code
+                    elif user.role == UserRole.EXECUTIVE or franchise:
+                        user_info["role"] = "BUILDER"
+                        if franchise:
+                            user_info["franchise_id"] = franchise.id
+                            user_info["franchise_name"] = franchise.team_name
+                            user_info["franchise_code"] = franchise.team_short_code
+                    else:
+                        user_info["role"] = "SPECTATOR"
+            finally:
+                db.close()
+
+    await auction_manager.connect(websocket, tournament_id, user_info)
+    room = auction_manager.get_room(tournament_id)
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            action = data.get("action")
+            user_role = user_info["role"]
+
+            # -------------------------------------------------------------
+            # ACTION: PLACE_BID (Builder / Executive only)
+            # -------------------------------------------------------------
+            if action == "PLACE_BID":
+                if user_role not in ("BUILDER", "HOST"):
+                    await websocket.send_json({
+                        "type": "BID_REJECTED",
+                        "reason": "Only designated Franchise Builders can place bids in this auction.",
+                    })
+                    continue
+
+                franchise_id = user_info.get("franchise_id")
+                # Host can bid on behalf of a specified franchise if passed in payload
+                if user_role == "HOST" and data.get("franchise_id"):
+                    franchise_id = data.get("franchise_id")
+
+                if not franchise_id and user_role == "HOST":
+                    # Fallback to the first franchise of the tournament for host/admin participation
+                    fallback_db = get_db_session()
+                    try:
+                        f_first = fallback_db.query(AuctionFranchise).filter(AuctionFranchise.tournament_id == tournament_id).first()
+                        if f_first:
+                            franchise_id = f_first.id
+                    finally:
+                        fallback_db.close()
+
+                if not franchise_id:
+                    await websocket.send_json({
+                        "type": "BID_REJECTED",
+                        "reason": "No active franchise linked to your account for this tournament.",
+                    })
+                    continue
+
+                # Acquire atomic room lock to prevent race conditions
+                async with room.lock:
+                    if room.status not in ("IN_AUCTION", "GOING_1", "GOING_2"):
+                        await websocket.send_json({
+                            "type": "BID_REJECTED",
+                            "reason": f"Bidding is closed. Current stage: {room.status}",
+                        })
+                        continue
+
+                    if not room.current_player:
+                        await websocket.send_json({
+                            "type": "BID_REJECTED",
+                            "reason": "No player is currently on the auction block.",
+                        })
+                        continue
+
+                    # Check for self-bidding
+                    if (
+                        room.highest_bidder_franchise
+                        and room.highest_bidder_franchise.get("id") == franchise_id
+                    ):
+                        await websocket.send_json({
+                            "type": "BID_REJECTED",
+                            "reason": "Your franchise is already holding the highest bid!",
+                        })
+                        continue
+
+                    db = get_db_session()
+                    try:
+                        franchise = (
+                            db.query(AuctionFranchise)
+                            .filter(AuctionFranchise.id == franchise_id)
+                            .first()
+                        )
+                        if not franchise:
+                            await websocket.send_json({
+                                "type": "BID_REJECTED",
+                                "reason": "Franchise not found.",
+                            })
+                            continue
+
+                        bid_amount = room.next_bid
+
+                        # Loophole Prevention: Check purse balance
+                        if franchise.purse_balance < bid_amount:
+                            await websocket.send_json({
+                                "type": "BID_REJECTED",
+                                "reason": (
+                                    f"Insufficient purse balance! Available: ₹{franchise.purse_balance:.2f} Cr, "
+                                    f"Required: ₹{bid_amount:.2f} Cr"
+                                ),
+                            })
+                            continue
+
+                        # Bid Accepted! Update room state
+                        room.current_bid = round(bid_amount, 2)
+                        room.highest_bidder_franchise = {
+                            "id": franchise.id,
+                            "team_name": franchise.team_name,
+                            "team_short_code": franchise.team_short_code,
+                            "team_logo_url": franchise.team_logo_url,
+                            "owner_id": franchise.owner_id,
+                            "purse_balance": franchise.purse_balance,
+                        }
+                        base_price = (
+                            room.current_player.get("base_price") or 0.20
+                            if room.current_player
+                            else 0.20
+                        )
+                        room.next_bid = calculate_next_bid(room.current_bid, base_price)
+                        room.status = "IN_AUCTION"  # Resets any GOING_1/GOING_2
+                        room.active_warning = None
+
+                        bid_log = {
+                            "amount": room.current_bid,
+                            "franchise_id": franchise.id,
+                            "team_name": franchise.team_name,
+                            "team_short_code": franchise.team_short_code,
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        }
+                        room.bid_history.append(bid_log)
+
+                        # Broadcast instant real-time bid event with all redundant keys
+                        await auction_manager.broadcast(
+                            tournament_id,
+                            {
+                                "type": "NEW_BID",
+                                "bid": bid_log,
+                                "amount": room.current_bid,
+                                "current_bid": room.current_bid,
+                                "next_bid": room.next_bid,
+                                "highest_bidder": room.highest_bidder_franchise,
+                                "franchise": room.highest_bidder_franchise,
+                                "bid_history": room.bid_history[-20:],
+                            },
+                        )
+                    finally:
+                        db.close()
+
+            # -------------------------------------------------------------
+            # ACTION: START_PLAYER (Host / Admin only)
+            # -------------------------------------------------------------
+            elif action == "START_PLAYER":
+                if user_role != "HOST":
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Host privilege required to start players.",
+                    })
+                    continue
+
+                reg_id = data.get("registration_id")
+                db = get_db_session()
+                try:
+                    reg = (
+                        db.query(Registration)
+                        .filter(
+                            Registration.id == reg_id,
+                            Registration.tournament_id == tournament_id,
+                        )
+                        .first()
+                    )
+                    if not reg:
+                        await websocket.send_json({
+                            "type": "COMMAND_REJECTED",
+                            "reason": "Player registration record not found.",
+                        })
+                        continue
+
+                    async with room.lock:
+                        base = reg.base_price or 0.20
+                        room.current_player = {
+                            "id": reg.id,
+                            "user_id": reg.user_id,
+                            "player_name": reg.display_player_name,
+                            "name": reg.display_player_name,
+                            "full_name": reg.display_player_name,
+                            "game_id": reg.display_game_id,
+                            "game_name": reg.display_game_name,
+                            "auction_tier": reg.auction_tier.value if reg.auction_tier else "COMMON",
+                            "base_price": round(base, 2),
+                            "ovr_rating": getattr(reg, "ovr_rating", None) or 75,
+                        }
+                        room.current_bid = 0.0
+                        room.next_bid = calculate_next_bid(0.0, base)
+                        room.highest_bidder_franchise = None
+                        room.status = "IN_AUCTION"
+                        room.active_warning = None
+                        room.bid_history = []
+
+                        reg.auction_status = AuctionStatus.IN_AUCTION
+                        db.commit()
+
+                    await auction_manager.broadcast(
+                        tournament_id,
+                        {
+                            "type": "PLAYER_ON_BLOCK",
+                            "player": room.current_player,
+                            "base_price": base,
+                            "next_bid": room.next_bid,
+                        },
+                    )
+                finally:
+                    db.close()
+
+            # -------------------------------------------------------------
+            # ACTION: WARNING_1 / WARNING_2 / GAVEL_STRIKE (Host only)
+            # -------------------------------------------------------------
+            elif action in ("WARNING_1", "WARNING_2", "GAVEL_STRIKE"):
+                if user_role != "HOST":
+                    continue
+
+                if not room.current_player:
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "No active player on the auction block.",
+                    })
+                    continue
+
+                if action == "WARNING_1" or (action == "GAVEL_STRIKE" and data.get("count", 1) == 1):
+                    count = 1
+                    status_str = "GOING_1"
+                    warning_key = "WARNING_1"
+                    message_text = "Going Once..."
+                else:
+                    count = 2
+                    status_str = "GOING_2"
+                    warning_key = "WARNING_2"
+                    message_text = "Going Twice..."
+
+                async with room.lock:
+                    room.status = status_str
+                    room.active_warning = warning_key
+
+                # Broadcast AUCTION_WARNING to all connected clients
+                await auction_manager.broadcast(
+                    tournament_id,
+                    {
+                        "type": "AUCTION_WARNING",
+                        "warning": warning_key,
+                        "action": warning_key,
+                        "message": message_text,
+                        "count": count,
+                        "strike": count,
+                        "status": status_str,
+                    },
+                )
+                # Broadcast GAVEL_STRIKE for compatibility
+                await auction_manager.broadcast(
+                    tournament_id,
+                    {
+                        "type": "GAVEL_STRIKE",
+                        "count": count,
+                        "strike": count,
+                        "status": status_str,
+                        "message": message_text,
+                    },
+                )
+
+            # -------------------------------------------------------------
+            # ACTION: MARK_SOLD (Hammer Gavel - Host only)
+            # -------------------------------------------------------------
+            elif action == "MARK_SOLD":
+                if user_role != "HOST":
+                    continue
+
+                async with room.lock:
+                    if not room.current_player:
+                        await websocket.send_json({
+                            "type": "COMMAND_REJECTED",
+                            "reason": "No player on block to sell.",
+                        })
+                        continue
+
+                    if not room.highest_bidder_franchise or room.current_bid <= 0.0:
+                        await websocket.send_json({
+                            "type": "COMMAND_REJECTED",
+                            "reason": "Cannot sell: No bids have been placed on this player.",
+                        })
+                        continue
+
+                    winning_franchise_id = room.highest_bidder_franchise["id"]
+                    winning_price = room.current_bid
+
+                    db = get_db_session()
+                    try:
+                        franchise = (
+                            db.query(AuctionFranchise)
+                            .filter(AuctionFranchise.id == winning_franchise_id)
+                            .first()
+                        )
+                        reg = (
+                            db.query(Registration)
+                            .filter(Registration.id == room.current_player["id"])
+                            .first()
+                        )
+
+                        if franchise and reg:
+                            # Deduct winning bid from purse
+                            franchise.purse_balance = round(
+                                franchise.purse_balance - winning_price, 2
+                            )
+                            reg.sold_to_franchise_id = franchise.id
+                            reg.sold_price = winning_price
+                            reg.auction_status = AuctionStatus.SOLD
+                            db.commit()
+
+                            sold_player = room.current_player
+                            # Lock current lot and clear stage for next lot
+                            room.current_player = None
+                            room.highest_bidder_franchise = None
+                            room.current_bid = 0.0
+                            room.next_bid = 0.20
+                            room.status = "SOLD"
+                            room.active_warning = None
+                            room.bid_history = []
+
+                            sold_payload = {
+                                "player": sold_player,
+                                "franchise": {
+                                    "id": franchise.id,
+                                    "team_name": franchise.team_name,
+                                    "team_short_code": franchise.team_short_code,
+                                    "team_logo_url": franchise.team_logo_url,
+                                    "new_purse_balance": franchise.purse_balance,
+                                },
+                                "winning_bid": winning_price,
+                            }
+
+                            all_franchises = get_auction_franchises(tournament_id, db)
+
+                            await auction_manager.broadcast(
+                                tournament_id,
+                                {
+                                    "type": "PLAYER_SOLD",
+                                    "data": sold_payload,
+                                    "player": sold_player,
+                                    "franchise": sold_payload["franchise"],
+                                    "sold_price": winning_price,
+                                    "franchises": [f.model_dump() if hasattr(f, "model_dump") else f.dict() for f in all_franchises],
+                                },
+                            )
+                    finally:
+                        db.close()
+
+            # -------------------------------------------------------------
+            # ACTION: MARK_UNSOLD (Pass player - Host only)
+            # -------------------------------------------------------------
+            elif action == "MARK_UNSOLD":
+                if user_role != "HOST":
+                    continue
+
+                async with room.lock:
+                    if not room.current_player:
+                        continue
+
+                    db = get_db_session()
+                    try:
+                        reg = (
+                            db.query(Registration)
+                            .filter(Registration.id == room.current_player["id"])
+                            .first()
+                        )
+                        if reg:
+                            reg.auction_status = AuctionStatus.UNSOLD
+                            db.commit()
+
+                        unsold_player = room.current_player
+                        room.current_player = None
+                        room.status = "UNSOLD"
+                        room.highest_bidder_franchise = None
+                        room.current_bid = 0.0
+                        room.next_bid = 0.20
+                        room.active_warning = None
+                        room.bid_history = []
+
+                        await auction_manager.broadcast(
+                            tournament_id,
+                            {
+                                "type": "PLAYER_UNSOLD",
+                                "player": unsold_player,
+                            },
+                        )
+                    finally:
+                        db.close()
+
+            # -------------------------------------------------------------
+            # ACTION: RESET_TIMER (No-op in manual mode)
+            # -------------------------------------------------------------
+            elif action == "RESET_TIMER":
+                continue
+
+            # -------------------------------------------------------------
+            # ACTION: FAN_REACTION (Any connected client)
+            # -------------------------------------------------------------
+            elif action == "FAN_REACTION":
+                emoji = data.get("emoji", "🔥")
+                await auction_manager.broadcast(
+                    tournament_id,
+                    {
+                        "type": "FAN_REACTION",
+                        "emoji": emoji,
+                        "sender": user_info.get("username", "Spectator"),
+                    },
+                )
+
+    except WebSocketDisconnect:
+        auction_manager.disconnect(websocket, tournament_id)
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "SPECTATOR_COUNT",
+                "count": room.get_spectator_count(),
+            },
+        )
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "VIEWER_UPDATE",
+                "viewers": room.get_viewers(),
+            },
+        )
+    except Exception as e:
+        logger.error(f"Auction WebSocket error: {e}")
+        auction_manager.disconnect(websocket, tournament_id)
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "SPECTATOR_COUNT",
+                "count": room.get_spectator_count(),
+            },
+        )
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "VIEWER_UPDATE",
+                "viewers": room.get_viewers(),
+            },
+        )

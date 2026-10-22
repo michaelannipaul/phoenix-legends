@@ -1,0 +1,1207 @@
+"""
+Tournaments and Registration Router.
+====================================
+Endpoints:
+  - GET  /api/tournaments/              : List all tournaments (filtered by game_type & status).
+  - POST /api/tournaments/              : Create a new tournament (Admin only).
+  - POST /api/tournaments/{id}/register : Register authenticated player for a tournament.
+
+DATA FLOW & ARCHITECTURE:
+--------------------------
+1. Tournament Querying:
+   - Evaluates optional query parameters (game_type, status).
+   - Efficiently computes the registered competitors count using subqueries/joins.
+   - Paginates results to prevent database memory pressure.
+
+2. Tournament Creation:
+   - Intercepted by `require_admin` dependency; checks JWT claims and DB user role.
+   - Validates tournament dates, entry fees, and game designations.
+   - Saves record and returns serialized representation.
+
+3. Tournament Registration:
+   - Intercepted by `get_current_user` dependency (ensures valid player session).
+   - Locks in business rules:
+     * Tournament must exist and be in 'upcoming' status.
+     * Player cannot register multiple times (enforced at both application and DB UniqueConstraint levels).
+     * If entry_fee == 0 -> automatically marks payment_status as 'free'.
+     * If entry_fee > 0  -> marks payment_status as 'pending' for payment gateway processing.
+"""
+
+import csv
+import io
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from app.db.session import get_db
+from app.api.deps import get_current_user, require_admin
+from app.models.user import User
+from app.models.tournament import (
+    Tournament,
+    GameType,
+    TournamentStatus,
+    TournamentFormat,
+    KnockoutFormat,
+)
+from app.models.registration import Registration, PaymentStatus
+from app.models.squad import TournamentSquad, SquadPlayer
+from app.models.match import MatchFixture
+from app.schemas.tournament import (
+    TournamentCreate,
+    TournamentResponse,
+)
+from app.schemas.registration import RegistrationResponse
+from app.schemas.squad import TournamentSquadResponse, SquadPlayerResponse
+from app.schemas.match import MatchFixtureResponse
+
+router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
+admin_router = APIRouter(prefix="/admin/tournaments", tags=["Admin Tournaments"])
+
+
+@router.get(
+    "/",
+    response_model=List[TournamentResponse],
+    summary="Fetch all tournaments",
+    description="Retrieve a list of tournaments, optionally filtered by game type, format type, and status.",
+)
+def list_tournaments(
+    game_type: Optional[GameType] = Query(
+        None,
+        description="Filter by esports title: 'FC' or 'PES'",
+    ),
+    format_type: Optional[TournamentFormat] = Query(
+        None,
+        description="Filter by format: 'Round Robin', 'Group Stage', or 'Knockout'",
+    ),
+    status: Optional[TournamentStatus] = Query(
+        None,
+        description="Filter by status: 'upcoming', 'ongoing', or 'completed'",
+    ),
+    skip: int = Query(0, ge=0, description="Pagination offset"),
+    limit: int = Query(50, ge=1, le=100, description="Items per page limit"),
+    db: Session = Depends(get_db),
+) -> List[TournamentResponse]:
+    """
+    List tournaments with optional filters and registration count aggregation.
+    """
+    # Base query for tournaments
+    query = db.query(Tournament)
+
+    # Apply optional filter: Game Type (FC or PES)
+    if game_type is not None:
+        query = query.filter(Tournament.game_type == game_type)
+
+    # Apply optional filter: Format Type (Round Robin, Group Stage, Knockout)
+    if format_type is not None:
+        query = query.filter(Tournament.format_type == format_type)
+
+    # Apply optional filter: Status (upcoming, ongoing, completed)
+    if status is not None:
+        query = query.filter(Tournament.status == status)
+
+    # Order by start date ascending (upcoming matches first)
+    tournaments = (
+        query.order_by(Tournament.start_date.asc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    # Aggregate registration counts for each tournament
+    results = []
+    for t in tournaments:
+        reg_count = (
+            db.query(func.count(Registration.id))
+            .filter(Registration.tournament_id == t.id)
+            .scalar()
+            or 0
+        )
+
+        item = TournamentResponse(
+            id=t.id,
+            title=t.title,
+            game_type=t.game_type,
+            format_type=t.format_type,
+            requires_squad_registration=bool(getattr(t, "requires_squad_registration", False)),
+            knockout_format=getattr(t, "knockout_format", KnockoutFormat.SINGLE_MATCH),
+            is_auction=bool(getattr(t, "is_auction", False)),
+            default_purse=float(getattr(t, "default_purse", 100.0) or 100.0),
+            entry_fee=t.entry_fee,
+            prize_pool=t.prize_pool,
+            start_date=t.start_date,
+            status=t.status,
+            created_at=t.created_at,
+            registered_players_count=reg_count,
+        )
+        results.append(item)
+
+    return results
+
+
+@router.get(
+    "/my-registrations",
+    response_model=List[RegistrationResponse],
+    summary="Fetch authenticated player's registered tournaments",
+    description="Retrieves all tournament registrations for the currently logged-in player.",
+)
+def list_my_registrations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> List[Registration]:
+    """
+    Returns all registrations belonging to the current player, with tournament relationships.
+    """
+    registrations = (
+        db.query(Registration)
+        .filter(Registration.user_id == current_user.id)
+        .order_by(Registration.registration_date.desc())
+        .all()
+    )
+    return registrations
+
+
+@router.post(
+    "/",
+    response_model=TournamentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new tournament (Admin only)",
+    description="Restricted to administrators. Creates an official FC or PES competition.",
+)
+def create_tournament(
+    payload: TournamentCreate,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> TournamentResponse:
+    """
+    Admin-only tournament creation.
+    Ensures start_date is saved as absolute UTC and stores squad registration & knockout format settings.
+    """
+    start_dt = payload.start_date
+    if start_dt.tzinfo is None:
+        start_dt = start_dt.replace(tzinfo=timezone.utc)
+    else:
+        start_dt = start_dt.astimezone(timezone.utc)
+
+    new_tournament = Tournament(
+        title=payload.title,
+        game_type=payload.game_type,
+        format_type=payload.format_type or TournamentFormat.KNOCKOUT,
+        requires_squad_registration=bool(payload.requires_squad_registration),
+        knockout_format=payload.knockout_format or KnockoutFormat.SINGLE_MATCH,
+        is_auction=bool(payload.is_auction),
+        default_purse=float(payload.default_purse or 100.0),
+        entry_fee=payload.entry_fee,
+        prize_pool=payload.prize_pool,
+        start_date=start_dt,
+        status=TournamentStatus.UPCOMING,
+        created_at=datetime.now(timezone.utc),
+    )
+
+    db.add(new_tournament)
+    db.commit()
+    db.refresh(new_tournament)
+
+    return TournamentResponse(
+        id=new_tournament.id,
+        title=new_tournament.title,
+        game_type=new_tournament.game_type,
+        format_type=new_tournament.format_type,
+        requires_squad_registration=bool(new_tournament.requires_squad_registration),
+        knockout_format=new_tournament.knockout_format,
+        is_auction=bool(new_tournament.is_auction),
+        default_purse=float(new_tournament.default_purse or 100.0),
+        entry_fee=new_tournament.entry_fee,
+        prize_pool=new_tournament.prize_pool,
+        start_date=new_tournament.start_date,
+        status=new_tournament.status,
+        created_at=new_tournament.created_at,
+        registered_players_count=0,
+    )
+
+
+class TournamentRegisterPayload(BaseModel):
+    name: Optional[str] = None
+    player_name: Optional[str] = None
+    game_id: Optional[str] = None
+    game_name: Optional[str] = None
+    whatsapp: Optional[str] = None
+    whatsapp_number: Optional[str] = None
+    is_available_to_play: Optional[bool] = None
+    is_confirmed: Optional[bool] = None
+    squad_name: Optional[str] = None
+    squad_players: Optional[List[str]] = None
+    squad: Optional[List[str]] = None
+    ovr_rating: Optional[int] = Field(None, description="Player in-game Overall Rating")
+
+
+@router.post(
+    "/{id}/register",
+    response_model=RegistrationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register player for tournament",
+    description="Registers the authenticated player after validating name, game_id, game_name, and tournament availability confirmation.",
+)
+def register_for_tournament(
+    id: int,
+    payload: Optional[TournamentRegisterPayload] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Registration:
+    """
+    Registers an authenticated player for tournament with ID {id}.
+    Enforces business logic validations:
+      1. Tournament must exist and be in 'upcoming' status.
+      2. Player must complete basic entries: name, game_id, game_name.
+      3. Player must check confirmation box indicating they are able to play.
+      4. Player cannot register multiple times.
+    """
+    # Step 1: Verify tournament exists
+    tournament = db.query(Tournament).filter(Tournament.id == id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {id} does not exist.",
+        )
+
+    # Step 2: Ensure tournament is open for registration (status must be 'upcoming')
+    if tournament.status != TournamentStatus.UPCOMING:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Registration closed. Tournament '{tournament.title}' is currently "
+                f"'{tournament.status.value}'."
+            ),
+        )
+
+    # Step 3: Prevent duplicate registrations by the same user
+    existing_registration = (
+        db.query(Registration)
+        .filter(
+            Registration.user_id == current_user.id,
+            Registration.tournament_id == tournament.id,
+        )
+        .first()
+    )
+    if existing_registration:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"You are already registered for tournament '{tournament.title}'.",
+        )
+
+    # Step 4: Validate user registration entries
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Registration entries are required. Please fill in your name, game ID, game name, and confirm availability.",
+        )
+
+    submitted_name = (payload.name or payload.player_name or "").strip()
+    if not submitted_name or len(submitted_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your full name (minimum 2 characters).",
+        )
+
+    submitted_game_id = (payload.game_id or "").strip()
+    if not submitted_game_id or len(submitted_game_id) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your In-Game ID / Gamer Tag (minimum 2 characters).",
+        )
+
+    submitted_game_name = (payload.game_name or "").strip()
+    if not submitted_game_name or len(submitted_game_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your In-Game Name / IGN (minimum 2 characters).",
+        )
+
+    confirmed = payload.is_available_to_play is True or payload.is_confirmed is True
+    if not confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must check the confirmation box indicating that you are able to play in this tournament.",
+        )
+
+    submitted_ovr = payload.ovr_rating
+    if submitted_ovr is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current OVR / Rating is required.",
+        )
+
+    # Sync and update player profile with the latest verified details
+    current_user.name = submitted_name
+    current_user.game_id = submitted_game_id
+    wa = (payload.whatsapp or payload.whatsapp_number or "").strip()
+    if wa:
+        current_user.whatsapp_number = wa
+    db.commit()
+    db.refresh(current_user)
+
+    # Step 5: Check squad registration if required by tournament
+    raw_squad = payload.squad_players or payload.squad or []
+    cleaned_squad = [p.strip() for p in raw_squad if p and p.strip()]
+    if tournament.requires_squad_registration:
+        if not cleaned_squad:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This tournament requires squad registration. Please submit between 1 and 25 in-game player names.",
+            )
+        if len(cleaned_squad) > 25:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"A maximum of 25 players are allowed in your squad. You submitted {len(cleaned_squad)}.",
+            )
+
+    # Step 6: Determine initial payment status based on entry_fee
+    if tournament.entry_fee == 0:
+        initial_payment_status = PaymentStatus.FREE
+    else:
+        # For paid tournaments, mark as pending awaiting checkout/payment hook
+        initial_payment_status = PaymentStatus.PENDING
+
+    # Step 7: Create and commit the registration record with full competitor details
+    new_registration = Registration(
+        user_id=current_user.id,
+        tournament_id=tournament.id,
+        payment_status=initial_payment_status,
+        player_name=submitted_name,
+        game_id=submitted_game_id,
+        game_name=submitted_game_name,
+        contact_number=wa or current_user.whatsapp_number,
+        is_confirmed=True,
+        ovr_rating=submitted_ovr,
+    )
+
+    db.add(new_registration)
+    db.commit()
+    db.refresh(new_registration)
+
+    # Step 8: Persist TournamentSquad if squad players were provided
+    if cleaned_squad:
+        # Remove any existing squad for this tournament and user to prevent duplicates
+        existing_squad = db.query(TournamentSquad).filter(
+            TournamentSquad.tournament_id == tournament.id,
+            TournamentSquad.user_id == current_user.id,
+        ).first()
+        if existing_squad:
+            db.delete(existing_squad)
+            db.commit()
+
+        squad_title = (payload.squad_name or f"{submitted_name}'s Squad").strip()
+        new_squad = TournamentSquad(
+            tournament_id=tournament.id,
+            user_id=current_user.id,
+            squad_name=squad_title,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(new_squad)
+        db.commit()
+        db.refresh(new_squad)
+
+        for p_name in cleaned_squad[:25]:
+            player_record = SquadPlayer(
+                squad_id=new_squad.id,
+                player_name=p_name,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(player_record)
+        db.commit()
+
+    # Ensure display properties are mapped for immediate response
+    new_registration.player_name = new_registration.display_player_name
+    new_registration.game_id = new_registration.display_game_id
+    new_registration.game_name = new_registration.display_game_name
+    new_registration.contact_number = new_registration.display_contact_number
+
+    return new_registration
+
+
+@router.get(
+    "/admin/all-registrations",
+    response_model=List[RegistrationResponse],
+    summary="Get all tournament registrations (Admin only)",
+    description="Retrieve all tournament competitor entries with filtering and export capabilities.",
+)
+def get_all_registrations_admin(
+    tournament_id: Optional[int] = Query(None, description="Optional tournament ID filter"),
+    search: Optional[str] = Query(None, description="Filter by player name, game ID, or game name"),
+    format: Optional[str] = Query("json", description="Export format: 'json' or 'csv'"),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    """
+    Admin master roster access: Returns all player registration entries across all tournaments.
+    Supports CSV export for administrative documents and records.
+    """
+    query = db.query(Registration)
+    if tournament_id is not None:
+        query = query.filter(Registration.tournament_id == tournament_id)
+
+    registrations = query.order_by(Registration.registration_date.desc()).all()
+
+    # Populate fallback display properties for older or unlinked records
+    for r in registrations:
+        if not r.player_name:
+            r.player_name = r.display_player_name
+        if not r.game_id:
+            r.game_id = r.display_game_id
+        if not r.game_name:
+            r.game_name = r.display_game_name
+        if not r.contact_number:
+            r.contact_number = r.display_contact_number
+
+    # Apply search filter if provided
+    if search and search.strip():
+        term = search.strip().lower()
+        registrations = [
+            r for r in registrations
+            if (r.player_name and term in r.player_name.lower())
+            or (r.game_id and term in r.game_id.lower())
+            or (r.game_name and term in r.game_name.lower())
+            or (r.contact_number and term in r.contact_number.lower())
+            or (r.tournament and term in r.tournament.title.lower())
+        ]
+
+    # If CSV format requested, generate and return downloadable file
+    if format == "csv":
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([
+            "Registration ID",
+            "Tournament Title",
+            "Esports Title",
+            "Player Full Name",
+            "In-Game ID (Gamer Tag)",
+            "Game Name (IGN)",
+            "WhatsApp / Contact",
+            "Availability Confirmed",
+            "Payment Status",
+            "Registration Date (UTC)",
+        ])
+
+        for r in registrations:
+            t_title = r.tournament.title if r.tournament else f"Tournament #{r.tournament_id}"
+            t_game = r.tournament.game_type if r.tournament else "N/A"
+            reg_date = r.registration_date.strftime("%Y-%m-%d %H:%M:%S") if r.registration_date else "N/A"
+            writer.writerow([
+                r.id,
+                t_title,
+                t_game,
+                r.player_name,
+                r.game_id,
+                r.game_name,
+                r.contact_number or "N/A",
+                "YES" if r.is_confirmed else "NO",
+                r.payment_status.value if hasattr(r.payment_status, "value") else str(r.payment_status),
+                reg_date,
+            ])
+
+        csv_content = "\ufeff" + output.getvalue()
+        return Response(
+            content=csv_content,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="phoenix_legends_all_registrations.csv"'
+            },
+        )
+
+    return registrations
+
+
+@admin_router.delete(
+    "/{tournament_id}/registrations/{user_id}",
+    summary="Dismiss tournament competitor registration (Admin)",
+    description="Locates competitor registration by tournament_id and user_id, deletes registration and associated squad records, and decrements tournament player count.",
+)
+@router.delete(
+    "/admin/{tournament_id}/registrations/{user_id}",
+    summary="Dismiss tournament competitor registration (Admin - Alias)",
+)
+@router.delete(
+    "/{tournament_id}/registrations/{user_id}",
+    summary="Dismiss tournament competitor registration (Admin - Tournament Scope)",
+)
+def dismiss_tournament_registration(
+    tournament_id: int,
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> Dict[str, Any]:
+    """
+    Dismiss and revoke a competitor's registration for a tournament.
+    Enforces that only authenticated admins can invoke this deletion.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {tournament_id} does not exist.",
+        )
+
+    registration = (
+        db.query(Registration)
+        .filter(
+            Registration.tournament_id == tournament_id,
+            Registration.user_id == user_id,
+        )
+        .first()
+    )
+
+    if not registration:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Registration record for user #{user_id} in tournament #{tournament_id} was not found.",
+        )
+
+    # 1. Clean up associated squad registration if present
+    squad = (
+        db.query(TournamentSquad)
+        .filter(
+            TournamentSquad.tournament_id == tournament_id,
+            TournamentSquad.user_id == user_id,
+        )
+        .first()
+    )
+    if squad:
+        db.delete(squad)
+
+    # 2. Delete the registration record
+    reg_id = registration.id
+    db.delete(registration)
+
+    # 3. Decrement tournament player count if maintained
+    if hasattr(tournament, "registered_players_count") and getattr(tournament, "registered_players_count", 0):
+        if tournament.registered_players_count > 0:
+            tournament.registered_players_count -= 1
+
+    db.commit()
+
+    return {
+        "message": f"Registration #{reg_id} for user #{user_id} in tournament #{tournament_id} was successfully dismissed.",
+        "tournament_id": tournament_id,
+        "user_id": user_id,
+        "registration_id": reg_id,
+    }
+
+
+@router.get(
+    "/{tournament_id}/roster-document",
+    summary="Get official tournament competitor roster document",
+    description="Returns a formatted official dossier of all registered competitors in JSON, CSV, or Markdown format.",
+)
+def get_tournament_roster_document(
+    tournament_id: int,
+    format: str = Query("json", description="Document format: 'json', 'csv', or 'markdown'"),
+    db: Session = Depends(get_db),
+):
+    """
+    Generates an official Federation Document for tournament competitors.
+    Used by tournament administrators, organizers, and casters.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    registrations = (
+        db.query(Registration)
+        .filter(Registration.tournament_id == tournament_id)
+        .order_by(Registration.registration_date.asc())
+        .all()
+    )
+
+    for r in registrations:
+        if not r.player_name:
+            r.player_name = r.display_player_name
+        if not r.game_id:
+            r.game_id = r.display_game_id
+        if not r.game_name:
+            r.game_name = r.display_game_name
+        if not r.contact_number:
+            r.contact_number = r.display_contact_number
+
+    doc_id = f"PL-ROSTER-{datetime.now(timezone.utc).year}-T{tournament_id}-{str(uuid.uuid4())[:8].upper()}"
+    timestamp_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    # CSV Export
+    if format == "csv":
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([
+            "Slot #",
+            "Registration ID",
+            "Player Full Name",
+            "In-Game ID (Gamer Tag)",
+            "Game Name (IGN)",
+            "WhatsApp / Contact",
+            "Confirmed Able to Play",
+            "Payment Status",
+            "Registration Date (UTC)",
+        ])
+
+        for idx, r in enumerate(registrations, start=1):
+            reg_date = r.registration_date.strftime("%Y-%m-%d %H:%M:%S") if r.registration_date else "N/A"
+            writer.writerow([
+                idx,
+                r.id,
+                r.player_name,
+                r.game_id,
+                r.game_name,
+                r.contact_number or "N/A",
+                "CONFIRMED" if r.is_confirmed else "PENDING",
+                r.payment_status.value if hasattr(r.payment_status, "value") else str(r.payment_status),
+                reg_date,
+            ])
+
+        csv_content = "\ufeff" + output.getvalue()
+        filename = f"phoenix_legends_tournament_{tournament_id}_roster.csv"
+        return Response(
+            content=csv_content,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Markdown Export
+    if format == "markdown":
+        md_lines = [
+            "# PHOENIX LEGENDS ESPORTS FEDERATION",
+            "## OFFICIAL TOURNAMENT REGISTRATION DOSSIER",
+            "",
+            f"**Document Reference:** `{doc_id}`  ",
+            f"**Generated:** {timestamp_str}  ",
+            f"**Classification:** Official Federation Record  ",
+            "",
+            "---",
+            "",
+            "### TOURNAMENT SPECIFICATIONS",
+            f"- **Tournament Title:** {tournament.title}",
+            f"- **Esports Game Title:** {tournament.game_type}",
+            f"- **Format:** {tournament.format_type or 'Knockout'}",
+            f"- **Scheduled Start Date:** {tournament.start_date.strftime('%Y-%m-%d %H:%M UTC') if tournament.start_date else 'TBD'}",
+            f"- **Prize Pool:** ${tournament.prize_pool}",
+            f"- **Entry Fee:** {'FREE' if tournament.entry_fee == 0 else f'${tournament.entry_fee}'}",
+            f"- **Total Confirmed Competitors:** {len(registrations)}",
+            "",
+            "---",
+            "",
+            "### REGISTERED COMPETITOR ROSTER",
+            "",
+            "| Slot | Full Name | Game ID / Gamer Tag | In-Game Name (IGN) | Contact / WhatsApp | Available | Payment Status | Enrolled Date |",
+            "| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- |",
+        ]
+
+        for idx, r in enumerate(registrations, start=1):
+            reg_date = r.registration_date.strftime("%Y-%m-%d %H:%M") if r.registration_date else "N/A"
+            status_val = r.payment_status.value if hasattr(r.payment_status, "value") else str(r.payment_status)
+            md_lines.append(
+                f"| #{idx} | {r.player_name} | `{r.game_id}` | **{r.game_name}** | {r.contact_number or 'N/A'} | {'✅ YES' if r.is_confirmed else '❌ NO'} | {status_val.upper()} | {reg_date} |"
+            )
+
+        md_lines.extend([
+            "",
+            "---",
+            "",
+            "### ADMINISTRATIVE CERTIFICATION",
+            "This document is an authentic registration roster for Phoenix Legends Esports. All listed players have submitted valid gamer credentials and confirmed availability to participate in the scheduled competition.",
+            "",
+            f"*Certified by: Phoenix Legends Federation Operations Desk — {timestamp_str}*",
+        ])
+
+        filename = f"phoenix_legends_tournament_{tournament_id}_roster.md"
+        return Response(
+            content="\n".join(md_lines),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # Default: JSON Document Structure
+    return {
+        "document_id": doc_id,
+        "federation": "Phoenix Legends Esports Federation",
+        "document_title": "Official Tournament Registration Dossier",
+        "classification": "CONFIDENTIAL / OFFICIAL TOURNAMENT RECORD",
+        "generated_at": timestamp_str,
+        "tournament": {
+            "id": tournament.id,
+            "title": tournament.title,
+            "game_type": tournament.game_type,
+            "format_type": tournament.format_type,
+            "entry_fee": tournament.entry_fee,
+            "prize_pool": tournament.prize_pool,
+            "start_date": tournament.start_date.isoformat() if tournament.start_date else None,
+            "status": tournament.status,
+        },
+        "stats": {
+            "total_registered": len(registrations),
+            "confirmed_available": sum(1 for r in registrations if r.is_confirmed),
+            "free_entries": sum(1 for r in registrations if r.payment_status == PaymentStatus.FREE),
+            "paid_entries": sum(1 for r in registrations if r.payment_status == PaymentStatus.COMPLETED),
+            "pending_entries": sum(1 for r in registrations if r.payment_status == PaymentStatus.PENDING),
+        },
+        "competitors": [
+            {
+                "slot_number": idx,
+                "registration_id": r.id,
+                "user_id": r.user_id,
+                "player_name": r.player_name,
+                "game_id": r.game_id,
+                "game_name": r.game_name,
+                "contact_number": r.contact_number,
+                "is_confirmed": r.is_confirmed,
+                "payment_status": r.payment_status,
+                "registration_date": r.registration_date.isoformat() if r.registration_date else None,
+                "account_username": r.user.username if r.user else None,
+                "account_email": r.user.email if r.user else None,
+            }
+            for idx, r in enumerate(registrations, start=1)
+        ],
+    }
+
+
+@router.get(
+    "/{tournament_id}",
+    response_model=TournamentResponse,
+    summary="Get tournament details",
+)
+def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> TournamentResponse:
+    """
+    Returns single tournament with computed registered players count.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.tournament_id == tournament.id)
+        .scalar()
+        or 0
+    )
+
+    return TournamentResponse(
+        id=tournament.id,
+        title=tournament.title,
+        game_type=tournament.game_type,
+        format_type=tournament.format_type,
+        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
+        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
+        is_auction=bool(getattr(tournament, "is_auction", False)),
+        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
+        entry_fee=tournament.entry_fee,
+        prize_pool=tournament.prize_pool,
+        start_date=tournament.start_date,
+        status=tournament.status,
+        created_at=tournament.created_at,
+        registered_players_count=reg_count,
+    )
+
+
+@router.get(
+    "/{tournament_id}/registrations",
+    response_model=List[RegistrationResponse],
+    summary="List tournament registrations",
+)
+def list_tournament_registrations(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+) -> List[Registration]:
+    """
+    Returns all player registrations for a specific tournament.
+    Enriches display properties for older or fallback records.
+    """
+    registrations = (
+        db.query(Registration)
+        .filter(Registration.tournament_id == tournament_id)
+        .order_by(Registration.registration_date.asc())
+        .all()
+    )
+
+    for r in registrations:
+        if not r.player_name:
+            r.player_name = r.display_player_name
+        if not r.game_id:
+            r.game_id = r.display_game_id
+        if not r.game_name:
+            r.game_name = r.display_game_name
+        if not r.contact_number:
+            r.contact_number = r.display_contact_number
+
+    return registrations
+
+
+@router.get(
+    "/{tournament_id}/squads",
+    response_model=List[TournamentSquadResponse],
+    summary="Fetch all competitor registered 25-man squads for tournament",
+)
+def get_tournament_squads(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+) -> List[TournamentSquadResponse]:
+    """
+    Returns all registered squads and their 25-man rosters for a tournament.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {tournament_id} not found.",
+        )
+
+    squads = (
+        db.query(TournamentSquad)
+        .filter(TournamentSquad.tournament_id == tournament_id)
+        .all()
+    )
+
+    results: List[TournamentSquadResponse] = []
+    for s in squads:
+        u = db.query(User).filter(User.id == s.user_id).first()
+        players_resp = [
+            SquadPlayerResponse(
+                id=p.id,
+                squad_id=p.squad_id,
+                player_name=p.player_name,
+                jersey_number=p.jersey_number,
+                position=p.position,
+                created_at=p.created_at,
+            )
+            for p in s.players
+        ]
+        results.append(
+            TournamentSquadResponse(
+                id=s.id,
+                tournament_id=s.tournament_id,
+                user_id=s.user_id,
+                squad_name=s.squad_name,
+                created_at=s.created_at,
+                players=players_resp,
+                user_username=u.username if u else None,
+                user_name=u.name if u else None,
+            )
+        )
+
+    return results
+
+
+@router.get(
+    "/{tournament_id}/my-squad",
+    response_model=Optional[TournamentSquadResponse],
+    summary="Fetch current logged-in competitor's squad",
+)
+def get_my_tournament_squad(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Optional[TournamentSquadResponse]:
+    """
+    Returns current competitor's registered squad for this tournament.
+    """
+    squad = (
+        db.query(TournamentSquad)
+        .filter(
+            TournamentSquad.tournament_id == tournament_id,
+            TournamentSquad.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not squad:
+        return None
+
+    players_resp = [
+        SquadPlayerResponse(
+            id=p.id,
+            squad_id=p.squad_id,
+            player_name=p.player_name,
+            jersey_number=p.jersey_number,
+            position=p.position,
+            created_at=p.created_at,
+        )
+        for p in squad.players
+    ]
+    return TournamentSquadResponse(
+        id=squad.id,
+        tournament_id=squad.tournament_id,
+        user_id=squad.user_id,
+        squad_name=squad.squad_name,
+        created_at=squad.created_at,
+        players=players_resp,
+        user_username=current_user.username,
+        user_name=current_user.name,
+    )
+
+
+@router.post(
+    "/{tournament_id}/generate-bracket",
+    response_model=List[MatchFixtureResponse],
+    summary="Generate Knockout Bracket from Group Standings (Admin only)",
+    description="Reads top players from Group Stage standings (based on Points, then GD, then GF) and auto-generates linked knockout match fixtures with next_match_id tree links.",
+)
+@admin_router.post(
+    "/{tournament_id}/generate-bracket",
+    response_model=List[MatchFixtureResponse],
+    include_in_schema=False,
+)
+def generate_knockout_bracket(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> List[MatchFixture]:
+    """
+    Auto-generates the Knockout Match records from the top players of the Group Stage.
+    Creates a linked tree structure where preliminary round matches link to parent rounds via next_match_id.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {tournament_id} not found.",
+        )
+
+    # 1. Gather all existing group/round-robin fixtures and calculate standings
+    existing_fixtures = (
+        db.query(MatchFixture)
+        .filter(MatchFixture.tournament_id == tournament_id)
+        .all()
+    )
+
+    class PlayerStat:
+        def __init__(self, pid: int):
+            self.pid = pid
+            self.points = 0
+            self.goals_for = 0
+            self.goals_against = 0
+            self.goal_diff = 0
+
+    stage_stats: Dict[str, Dict[int, PlayerStat]] = {}
+    for f in existing_fixtures:
+        # Exclude knockout stages from points calculation
+        if f.stage in ("Quarterfinal", "Quarter-Final", "Semifinal", "Semi-Final", "Final"):
+            continue
+        stage = f.stage or "Group"
+        if stage not in stage_stats:
+            stage_stats[stage] = {}
+        for pid in [f.player1_id, f.player2_id]:
+            if pid and pid not in stage_stats[stage]:
+                stage_stats[stage][pid] = PlayerStat(pid)
+
+        if f.is_completed and f.player1_id and f.player2_id:
+            s1 = f.player1_score or 0
+            s2 = f.player2_score or 0
+            p1 = stage_stats[stage][f.player1_id]
+            p2 = stage_stats[stage][f.player2_id]
+            p1.goals_for += s1
+            p1.goals_against += s2
+            p2.goals_for += s2
+            p2.goals_against += s1
+            if s1 > s2:
+                p1.points += 3
+            elif s2 > s1:
+                p2.points += 3
+            else:
+                p1.points += 1
+                p2.points += 1
+            p1.goal_diff = p1.goals_for - p1.goals_against
+            p2.goal_diff = p2.goals_for - p2.goals_against
+
+    # Determine qualifying seeds
+    qualifying_players: List[int] = []
+
+    # If distinct groups exist (e.g. Group A, Group B)
+    group_keys = [k for k in stage_stats.keys() if "group" in k.lower()]
+    if len(group_keys) >= 2:
+        sorted_groups = {}
+        for gk in sorted(group_keys):
+            sorted_players = sorted(
+                stage_stats[gk].values(),
+                key=lambda x: (x.points, x.goal_diff, x.goals_for),
+                reverse=True,
+            )
+            sorted_groups[gk] = [p.pid for p in sorted_players]
+
+        g_a = sorted_groups.get(group_keys[0], [])
+        g_b = sorted_groups.get(group_keys[1], [])
+
+        if len(g_a) >= 4 and len(g_b) >= 4:
+            # 8 players: A1 vs B4, B2 vs A3, B1 vs A4, A2 vs B3
+            qualifying_players = [g_a[0], g_b[3], g_b[1], g_a[2], g_b[0], g_a[3], g_a[1], g_b[2]]
+        elif len(g_a) >= 2 and len(g_b) >= 2:
+            # 4 players: A1 vs B2, B1 vs A2
+            qualifying_players = [g_a[0], g_b[1], g_b[0], g_a[1]]
+        else:
+            qualifying_players = (g_a + g_b)[:8]
+    elif stage_stats:
+        overall_players: Dict[int, PlayerStat] = {}
+        for s_dict in stage_stats.values():
+            for pid, st in s_dict.items():
+                if pid not in overall_players:
+                    overall_players[pid] = PlayerStat(pid)
+                overall_players[pid].points += st.points
+                overall_players[pid].goals_for += st.goals_for
+                overall_players[pid].goals_against += st.goals_against
+                overall_players[pid].goal_diff += st.goal_diff
+
+        sorted_all = sorted(
+            overall_players.values(),
+            key=lambda x: (x.points, x.goal_diff, x.goals_for),
+            reverse=True,
+        )
+        qualifying_players = [p.pid for p in sorted_all]
+
+    # Fallback to registered users if standings are insufficient
+    if len(qualifying_players) < 2:
+        registrations = (
+            db.query(Registration)
+            .filter(Registration.tournament_id == tournament_id)
+            .all()
+        )
+        reg_ids = [r.user_id for r in registrations if r.user_id]
+        for rid in reg_ids:
+            if rid not in qualifying_players:
+                qualifying_players.append(rid)
+
+    if len(qualifying_players) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least 2 qualified or registered players are required to generate a knockout bracket.",
+        )
+
+    # 2. Clear out existing knockout matches to prevent duplication on re-generation
+    knockout_stages = ("Quarterfinal", "Quarter-Final", "Semifinal", "Semi-Final", "Final")
+    db.query(MatchFixture).filter(
+        MatchFixture.tournament_id == tournament_id,
+        MatchFixture.stage.in_(knockout_stages),
+    ).delete(synchronize_session=False)
+    db.commit()
+
+    created_knockouts: List[MatchFixture] = []
+    count = len(qualifying_players)
+
+    if count >= 8:
+        # 8-player bracket: 4 Quarterfinals -> 2 Semifinals -> 1 Final
+        final_m = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Final",
+            player1_id=None,
+            player2_id=None,
+            next_match_id=None,
+            is_completed=False,
+        )
+        db.add(final_m)
+        db.flush()
+
+        sf1 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Semifinal",
+            player1_id=None,
+            player2_id=None,
+            next_match_id=final_m.id,
+            is_completed=False,
+        )
+        sf2 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Semifinal",
+            player1_id=None,
+            player2_id=None,
+            next_match_id=final_m.id,
+            is_completed=False,
+        )
+        db.add_all([sf1, sf2])
+        db.flush()
+
+        qf1 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Quarterfinal",
+            player1_id=qualifying_players[0],
+            player2_id=qualifying_players[1],
+            next_match_id=sf1.id,
+            is_completed=False,
+        )
+        qf2 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Quarterfinal",
+            player1_id=qualifying_players[2],
+            player2_id=qualifying_players[3],
+            next_match_id=sf1.id,
+            is_completed=False,
+        )
+        qf3 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Quarterfinal",
+            player1_id=qualifying_players[4],
+            player2_id=qualifying_players[5],
+            next_match_id=sf2.id,
+            is_completed=False,
+        )
+        qf4 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Quarterfinal",
+            player1_id=qualifying_players[6],
+            player2_id=qualifying_players[7],
+            next_match_id=sf2.id,
+            is_completed=False,
+        )
+        db.add_all([qf1, qf2, qf3, qf4])
+        db.commit()
+
+        for m in [qf1, qf2, qf3, qf4, sf1, sf2, final_m]:
+            db.refresh(m)
+            created_knockouts.append(m)
+
+    elif count >= 4:
+        # 4-player bracket: 2 Semifinals -> 1 Final
+        final_m = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Final",
+            player1_id=None,
+            player2_id=None,
+            next_match_id=None,
+            is_completed=False,
+        )
+        db.add(final_m)
+        db.flush()
+
+        sf1 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Semifinal",
+            player1_id=qualifying_players[0],
+            player2_id=qualifying_players[1],
+            next_match_id=final_m.id,
+            is_completed=False,
+        )
+        sf2 = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Semifinal",
+            player1_id=qualifying_players[2],
+            player2_id=qualifying_players[3],
+            next_match_id=final_m.id,
+            is_completed=False,
+        )
+        db.add_all([sf1, sf2])
+        db.commit()
+
+        for m in [sf1, sf2, final_m]:
+            db.refresh(m)
+            created_knockouts.append(m)
+
+    else:
+        # 2 players: Direct Final
+        final_m = MatchFixture(
+            tournament_id=tournament_id,
+            stage="Final",
+            player1_id=qualifying_players[0],
+            player2_id=qualifying_players[1],
+            next_match_id=None,
+            is_completed=False,
+        )
+        db.add(final_m)
+        db.commit()
+        db.refresh(final_m)
+        created_knockouts.append(final_m)
+
+    return created_knockouts
