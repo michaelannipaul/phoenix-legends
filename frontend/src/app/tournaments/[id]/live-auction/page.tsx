@@ -52,7 +52,7 @@ class AuctionSoundManager {
       }
     }
     if (this.ctx && this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => { });
     }
   }
 
@@ -161,7 +161,7 @@ class AuctionSoundManager {
 
       osc.start(now);
       osc.stop(now + 0.04);
-    } catch {}
+    } catch { }
   }
 }
 
@@ -279,7 +279,7 @@ export default function LiveAuctionPage() {
         const cleanBase = baseWs.replace(/\/+$/, "");
         wsUrl = `${cleanBase}/ws/auction/${tournamentId}`;
       } else {
-        wsUrl = `${wsProtocol}//${hostname}:8000/api/ws/auction/${tournamentId}`;
+        wsUrl = `${wsProtocol}//phoenix-legends.onrender.com/api/ws/auction/${tournamentId}`;
       }
 
       const usernameParam = user?.username || user?.name || user?.game_id || "";
@@ -404,14 +404,14 @@ export default function LiveAuctionPage() {
         setRoomState((prev) =>
           prev
             ? {
-                ...prev,
-                current_player: p,
-                current_bid: 0.0,
-                next_bid: nextB,
-                highest_bidder_franchise: null,
-                timer_seconds: msg.seconds || msg.timer_seconds || 20,
-                bid_history: [],
-              }
+              ...prev,
+              current_player: p,
+              current_bid: 0.0,
+              next_bid: nextB,
+              highest_bidder_franchise: null,
+              timer_seconds: msg.seconds || msg.timer_seconds || 20,
+              bid_history: [],
+            }
             : null
         );
         setGavelStrikeCount(0);
@@ -425,8 +425,8 @@ export default function LiveAuctionPage() {
           msg.amount !== undefined
             ? msg.amount
             : msg.current_bid !== undefined
-            ? msg.current_bid
-            : (msg as any).bid?.amount || 0
+              ? msg.current_bid
+              : (msg as any).bid?.amount || 0
         );
         const franchiseData = msg.franchise || (msg as any).highest_bidder;
         setRoomState((prev) => {
@@ -469,17 +469,16 @@ export default function LiveAuctionPage() {
         setRoomState((prev) =>
           prev
             ? {
-                ...prev,
-                current_player: player,
-                status: "SOLD",
-                franchises: msg.franchises || prev.franchises,
-              }
+              ...prev,
+              current_player: player,
+              status: "SOLD",
+              franchises: msg.franchises || prev.franchises,
+            }
             : null
         );
         setGavelStrikeCount(3);
         setBannerNotice(
-          `🏆 SOLD! ${player?.player_name || "Player"} sold to ${
-            franchise?.team_name || "Franchise"
+          `🏆 SOLD! ${player?.player_name || "Player"} sold to ${franchise?.team_name || "Franchise"
           } for ₹${price} Cr!`
         );
         sounds.playSoldFanfare();
@@ -492,12 +491,12 @@ export default function LiveAuctionPage() {
         setRoomState((prev) =>
           prev
             ? {
-                ...prev,
-                current_player: null,
-                current_bid: 0,
-                highest_bidder_franchise: null,
-                bid_history: [],
-              }
+              ...prev,
+              current_player: null,
+              current_bid: 0,
+              highest_bidder_franchise: null,
+              bid_history: [],
+            }
             : null
         );
         setBannerNotice(`❌ ${player?.player_name || "Player"} went UNSOLD.`);
@@ -760,20 +759,18 @@ export default function LiveAuctionPage() {
               <div
                 id="spectators-badge"
                 onClick={isUserAdmin ? () => setIsSpectatorsDropdownOpen((v) => !v) : undefined}
-                className={`flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-xs font-semibold text-neutral-300 transition-all ${
-                  isUserAdmin
+                className={`flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-xs font-semibold text-neutral-300 transition-all ${isUserAdmin
                     ? "cursor-pointer hover:border-amber-500/60 hover:text-white select-none ring-1 ring-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.15)]"
                     : ""
-                }`}
+                  }`}
                 title={isUserAdmin ? "Click to view active spectators list" : undefined}
               >
                 <Eye className="h-3.5 w-3.5 text-emerald-400" />
                 <span>{spectatorCount} Spectators</span>
                 {isUserAdmin && (
                   <ChevronDown
-                    className={`h-3 w-3 text-neutral-400 transition-transform ${
-                      isSpectatorsDropdownOpen ? "rotate-180 text-amber-400" : ""
-                    }`}
+                    className={`h-3 w-3 text-neutral-400 transition-transform ${isSpectatorsDropdownOpen ? "rotate-180 text-amber-400" : ""
+                      }`}
                   />
                 )}
               </div>
@@ -825,11 +822,10 @@ export default function LiveAuctionPage() {
 
             {/* Connection Status Pill */}
             <div
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold border ${
-                connectionStatus === "connected"
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold border ${connectionStatus === "connected"
                   ? "border-emerald-500/30 bg-emerald-950/60 text-emerald-400"
                   : "border-amber-500/30 bg-amber-950/60 text-amber-400"
-              }`}
+                }`}
             >
               <Radio className="h-3 w-3 animate-pulse" />
               <span className="hidden sm:inline">
@@ -1006,20 +1002,19 @@ export default function LiveAuctionPage() {
                     type="button"
                     onClick={handlePlaceBid}
                     disabled={!canBid}
-                    className={`group relative flex w-full flex-col items-center justify-center rounded-2xl py-5 transition-all duration-200 active:scale-[0.98] ${
-                      canBid
+                    className={`group relative flex w-full flex-col items-center justify-center rounded-2xl py-5 transition-all duration-200 active:scale-[0.98] ${canBid
                         ? "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 text-black font-black shadow-[0_0_35px_rgba(245,158,11,0.4)] hover:brightness-110 cursor-pointer"
                         : "bg-neutral-800/60 text-neutral-500 border border-neutral-700/50 cursor-not-allowed opacity-60"
-                    }`}
+                      }`}
                   >
                     <span className="text-xs font-black uppercase tracking-widest opacity-80">
                       {!activePlayer
                         ? "LOT NOT ACTIVE"
                         : highestFranchise?.id === effectiveFranchise?.id
-                        ? "YOU HOLD THE HIGHEST BID"
-                        : effectiveFranchise && (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
-                        ? "INSUFFICIENT PURSE BALANCE"
-                        : "TAP TO SUBMIT BID"}
+                          ? "YOU HOLD THE HIGHEST BID"
+                          : effectiveFranchise && (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
+                            ? "INSUFFICIENT PURSE BALANCE"
+                            : "TAP TO SUBMIT BID"}
                     </span>
                     <span className="mt-1 font-mono text-3xl font-black tracking-tight sm:text-4xl">
                       BID {nextCalculatedBid.toFixed(2)} Cr
@@ -1037,10 +1032,10 @@ export default function LiveAuctionPage() {
                       {!effectiveFranchise
                         ? "No franchise registered in tournament."
                         : (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
-                        ? `Insufficient purse balance (Available: ₹${effectiveFranchise.purse_balance?.toFixed(2)} Cr, Needed: ₹${nextCalculatedBid.toFixed(2)} Cr)`
-                        : highestFranchise?.id === effectiveFranchise.id
-                        ? "You currently lead this lot."
-                        : "Bidding not available at this moment."}
+                          ? `Insufficient purse balance (Available: ₹${effectiveFranchise.purse_balance?.toFixed(2)} Cr, Needed: ₹${nextCalculatedBid.toFixed(2)} Cr)`
+                          : highestFranchise?.id === effectiveFranchise.id
+                            ? "You currently lead this lot."
+                            : "Bidding not available at this moment."}
                     </p>
                   )}
                 </div>

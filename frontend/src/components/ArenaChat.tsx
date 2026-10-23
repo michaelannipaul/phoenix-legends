@@ -128,7 +128,7 @@ export const ArenaChat: React.FC = () => {
         typeof window !== "undefined" && window.location.protocol === "https:"
           ? "wss:"
           : "ws:";
-      const wsUrl = `${wsProtocol}//${hostname}:8000/api/chat/ws/${activeUserId}?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${wsProtocol}//phoenix-legends.onrender.com/api/chat/ws/${activeUserId}?token=${encodeURIComponent(token)}`;
 
       try {
         const ws = new WebSocket(wsUrl);
@@ -358,11 +358,10 @@ export const ArenaChat: React.FC = () => {
         id="global-chat-trigger"
         onClick={handleToggleChat}
         aria-label="Toggle Global Arena Chat & AI Guide"
-        className={`fixed bottom-5 right-5 z-40 flex items-center gap-2.5 rounded-full px-4 py-3 shadow-[0_4px_25px_rgba(255,85,0,0.4)] transition-all duration-300 cursor-pointer ${
-          isOpen
-            ? "bg-[#181820] text-neutral-300 border border-[#2e2e38] hover:border-[#ff5500]/60"
-            : "bg-gradient-to-r from-[#ff3300] to-[#ff6600] text-white hover:from-[#ff4411] hover:to-[#ff7711] hover:scale-105 hover:shadow-[0_4px_30px_rgba(255,85,0,0.6)]"
-        }`}
+        className={`fixed bottom-5 right-5 z-40 flex items-center gap-2.5 rounded-full px-4 py-3 shadow-[0_4px_25px_rgba(255,85,0,0.4)] transition-all duration-300 cursor-pointer ${isOpen
+          ? "bg-[#181820] text-neutral-300 border border-[#2e2e38] hover:border-[#ff5500]/60"
+          : "bg-gradient-to-r from-[#ff3300] to-[#ff6600] text-white hover:from-[#ff4411] hover:to-[#ff7711] hover:scale-105 hover:shadow-[0_4px_30px_rgba(255,85,0,0.6)]"
+          }`}
       >
         <div className="relative">
           <MessageSquare className="w-5 h-5" />
@@ -376,13 +375,12 @@ export const ArenaChat: React.FC = () => {
           {isOpen ? "Close Chat" : "Arena Chat & AI"}
         </span>
         <span
-          className={`h-2 w-2 rounded-full ${
-            connectionStatus === "connected"
-              ? "bg-emerald-400 animate-pulse"
-              : connectionStatus === "connecting"
+          className={`h-2 w-2 rounded-full ${connectionStatus === "connected"
+            ? "bg-emerald-400 animate-pulse"
+            : connectionStatus === "connecting"
               ? "bg-amber-400 animate-ping"
               : "bg-red-500"
-          }`}
+            }`}
           title={`Status: ${connectionStatus}`}
         />
       </button>
@@ -410,13 +408,12 @@ export const ArenaChat: React.FC = () => {
                   </h3>
                   {activeTab === "arena" ? (
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
-                        connectionStatus === "connected"
-                          ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                          : connectionStatus === "connecting"
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${connectionStatus === "connected"
+                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                        : connectionStatus === "connecting"
                           ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                           : "bg-red-500/20 text-red-400 border border-red-500/30"
-                      }`}
+                        }`}
                     >
                       {connectionStatus}
                     </span>
@@ -464,11 +461,10 @@ export const ArenaChat: React.FC = () => {
               type="button"
               id="tab-live-arena"
               onClick={() => handleSelectTab("arena")}
-              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${
-                activeTab === "arena"
-                  ? "bg-gradient-to-r from-[#ff3300] to-[#ff5500] text-white shadow-md shadow-[#ff3300]/25"
-                  : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
-              }`}
+              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${activeTab === "arena"
+                ? "bg-gradient-to-r from-[#ff3300] to-[#ff5500] text-white shadow-md shadow-[#ff3300]/25"
+                : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
+                }`}
             >
               <Radio className={`w-3.5 h-3.5 ${activeTab === "arena" ? "animate-pulse" : ""}`} />
               <span>Live Arena</span>
@@ -483,11 +479,10 @@ export const ArenaChat: React.FC = () => {
               type="button"
               id="tab-ai-guide"
               onClick={() => handleSelectTab("ai")}
-              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${
-                activeTab === "ai"
-                  ? "bg-gradient-to-r from-[#ff5500] to-[#ff7700] text-white shadow-md shadow-[#ff5500]/25"
-                  : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
-              }`}
+              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${activeTab === "ai"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff7700] text-white shadow-md shadow-[#ff5500]/25"
+                : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
+                }`}
             >
               <Bot className="w-3.5 h-3.5" />
               <span>AI Guide</span>
@@ -525,21 +520,19 @@ export const ArenaChat: React.FC = () => {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex flex-col text-xs transition-all ${
-                          isMe ? "items-end" : "items-start"
-                        }`}
+                        className={`flex flex-col text-xs transition-all ${isMe ? "items-end" : "items-start"
+                          }`}
                       >
                         <div className="flex items-center gap-1.5 mb-1 px-1">
                           <span
-                            className={`font-bold ${
-                              isMe
-                                ? "text-[#ff7722]"
-                                : msg.role === "admin"
+                            className={`font-bold ${isMe
+                              ? "text-[#ff7722]"
+                              : msg.role === "admin"
                                 ? "text-red-400"
                                 : msg.role === "executive"
-                                ? "text-amber-300"
-                                : "text-neutral-300"
-                            }`}
+                                  ? "text-amber-300"
+                                  : "text-neutral-300"
+                              }`}
                           >
                             {msg.username}
                           </span>
@@ -550,15 +543,14 @@ export const ArenaChat: React.FC = () => {
                         </div>
 
                         <div
-                          className={`max-w-[85%] rounded-xl px-3.5 py-2 text-xs break-words shadow-sm ${
-                            isMe
-                              ? "bg-gradient-to-r from-[#ff4400] to-[#ff6600] text-white rounded-tr-none shadow-[0_2px_12px_rgba(255,85,0,0.3)]"
-                              : msg.role === "admin"
+                          className={`max-w-[85%] rounded-xl px-3.5 py-2 text-xs break-words shadow-sm ${isMe
+                            ? "bg-gradient-to-r from-[#ff4400] to-[#ff6600] text-white rounded-tr-none shadow-[0_2px_12px_rgba(255,85,0,0.3)]"
+                            : msg.role === "admin"
                               ? "bg-[#181216] border border-red-500/40 text-neutral-100 rounded-tl-none"
                               : msg.role === "executive"
-                              ? "bg-[#16141a] border border-amber-500/40 text-neutral-100 rounded-tl-none"
-                              : "bg-[#15151c] border border-[#262630] text-neutral-200 rounded-tl-none"
-                          }`}
+                                ? "bg-[#16141a] border border-amber-500/40 text-neutral-100 rounded-tl-none"
+                                : "bg-[#15151c] border border-[#262630] text-neutral-200 rounded-tl-none"
+                            }`}
                         >
                           {msg.message}
                         </div>
@@ -621,9 +613,8 @@ export const ArenaChat: React.FC = () => {
                   return (
                     <div
                       key={msg.id}
-                      className={`flex flex-col text-xs transition-all ${
-                        isUser ? "items-end" : "items-start"
-                      }`}
+                      className={`flex flex-col text-xs transition-all ${isUser ? "items-end" : "items-start"
+                        }`}
                     >
                       <div className="flex items-center gap-1.5 mb-1 px-1">
                         {isUser ? (
@@ -640,13 +631,12 @@ export const ArenaChat: React.FC = () => {
                       </div>
 
                       <div
-                        className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs whitespace-pre-line leading-relaxed shadow-sm ${
-                          isUser
-                            ? "bg-gradient-to-r from-[#ff4400] to-[#ff6600] text-white rounded-tr-none shadow-[0_2px_12px_rgba(255,85,0,0.3)]"
-                            : msg.escalated
+                        className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs whitespace-pre-line leading-relaxed shadow-sm ${isUser
+                          ? "bg-gradient-to-r from-[#ff4400] to-[#ff6600] text-white rounded-tr-none shadow-[0_2px_12px_rgba(255,85,0,0.3)]"
+                          : msg.escalated
                             ? "bg-[#1f1614] border border-amber-500/40 text-amber-200 rounded-tl-none"
                             : "bg-[#161622] border border-[#2a2a38] text-neutral-200 rounded-tl-none"
-                        }`}
+                          }`}
                       >
                         {msg.escalated && (
                           <div className="flex items-center gap-1.5 font-bold text-amber-400 mb-1 text-[11px]">
