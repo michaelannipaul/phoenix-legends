@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { tournamentApi, settingsApi } from "@/lib/apiClient";
-import { MOCK_TOURNAMENTS } from "@/lib/mockData";
 import { Tournament, PlatformStats } from "@/types";
 
 import { useAuth } from "@/context/AuthContext";
@@ -26,13 +25,25 @@ import {
 
 export default function HomePage() {
   const { isAuthenticated, openAuthModal } = useAuth();
-  const [tournaments, setTournaments] = useState<Tournament[]>(MOCK_TOURNAMENTS);
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [registeredIds, setRegisteredIds] = useState<number[]>([]);
   const [registeringId, setRegisteringId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [regSuccessMessage, setRegSuccessMessage] = useState<string | null>(null);
   const [platformStats, setPlatformStats] = useState<PlatformStats | null>(null);
+  useEffect(() => {
+    const loadTournaments = async () => {
+      try {
+        // Adjust .getAll() if your apiClient uses a different method name
+        const data = await tournamentApi.getAll();
+        setTournaments(data);
+      } catch (error) {
+        console.error("Error fetching tournaments:", error);
+      }
+    };
 
+    loadTournaments();
+  }, []);
   // Fetch live platform community statistics from GET /api/settings/stats
   useEffect(() => {
     let mounted = true;
