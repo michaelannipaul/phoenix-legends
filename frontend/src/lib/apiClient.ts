@@ -34,7 +34,7 @@ import {
 
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+  process.env.NEXT_PUBLIC_API_URL || "[https://phoenix-legends.onrender.com/api](https://phoenix-legends.onrender.com/api)";
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -659,7 +659,7 @@ export const healthApi = {
    */
   async check(): Promise<boolean> {
     try {
-      const response = await axios.get("http://localhost:8000/health", {
+      const response = await axios.get("https://phoenix-legends.onrender.com/health", {
         timeout: 3000,
       });
       return response.status === 200;

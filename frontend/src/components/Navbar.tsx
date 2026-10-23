@@ -114,11 +114,10 @@ export const Navbar: React.FC = () => {
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-        isScrolled
-          ? "border-b border-[#25252b] bg-[#0a0a0c]/90 backdrop-blur-xl shadow-[0_4px_30px_rgba(0,0,0,0.8)]"
-          : "border-b border-white/5 bg-transparent"
-      }`}
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${isScrolled
+        ? "border-b border-[#25252b] bg-[#0a0a0c]/90 backdrop-blur-xl shadow-[0_4px_30px_rgba(0,0,0,0.8)]"
+        : "border-b border-white/5 bg-transparent"
+        }`}
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
         {/* Brand Logo */}
@@ -152,17 +151,16 @@ export const Navbar: React.FC = () => {
                   backendOnline === null
                     ? "Checking API..."
                     : backendOnline
-                    ? "Backend Live (localhost:8000)"
-                    : "Local Fallback Mode"
+                      ? "Backend Live"
+                      : "Local Fallback Mode"
                 }
                 className="inline-flex items-center gap-1 text-[9px] font-bold"
               >
                 <Radio
-                  className={`h-2.5 w-2.5 ${
-                    backendOnline
-                      ? "text-emerald-400 animate-pulse"
-                      : "text-amber-500"
-                  }`}
+                  className={`h-2.5 w-2.5 ${backendOnline
+                    ? "text-emerald-400 animate-pulse"
+                    : "text-amber-500"
+                    }`}
                 />
                 <span
                   className={
@@ -185,16 +183,14 @@ export const Navbar: React.FC = () => {
               <Link
                 key={link.label}
                 href={link.href}
-                className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-all duration-200 ${
-                  isActive
-                    ? "bg-[#ff5500]/15 text-[#ff7722] border border-[#ff5500]/30 shadow-[0_0_15px_rgba(255,85,0,0.2)]"
-                    : "text-neutral-300 hover:bg-neutral-800/60 hover:text-white"
-                }`}
+                className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-all duration-200 ${isActive
+                  ? "bg-[#ff5500]/15 text-[#ff7722] border border-[#ff5500]/30 shadow-[0_0_15px_rgba(255,85,0,0.2)]"
+                  : "text-neutral-300 hover:bg-neutral-800/60 hover:text-white"
+                  }`}
               >
                 <Icon
-                  className={`h-4 w-4 ${
-                    isActive ? "text-[#ff5500]" : "text-neutral-400"
-                  }`}
+                  className={`h-4 w-4 ${isActive ? "text-[#ff5500]" : "text-neutral-400"
+                    }`}
                 />
                 <span>{link.label}</span>
               </Link>
@@ -214,11 +210,10 @@ export const Navbar: React.FC = () => {
                 aria-expanded={profileDropdownOpen}
                 aria-haspopup="true"
                 onClick={() => setProfileDropdownOpen((prev) => !prev)}
-                className={`flex items-center gap-2.5 rounded-lg border px-3 py-1.5 transition-all duration-200 cursor-pointer ${
-                  profileDropdownOpen
-                    ? "border-[#ff5500] bg-[#1a1a22] shadow-[0_0_15px_rgba(255,85,0,0.3)] ring-1 ring-[#ff5500]/50"
-                    : "border-[#2e2e38] bg-[#141418] hover:border-[#ff5500]/50 hover:bg-[#18181f]"
-                }`}
+                className={`flex items-center gap-2.5 rounded-lg border px-3 py-1.5 transition-all duration-200 cursor-pointer ${profileDropdownOpen
+                  ? "border-[#ff5500] bg-[#1a1a22] shadow-[0_0_15px_rgba(255,85,0,0.3)] ring-1 ring-[#ff5500]/50"
+                  : "border-[#2e2e38] bg-[#141418] hover:border-[#ff5500]/50 hover:bg-[#18181f]"
+                  }`}
               >
                 <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-tr from-[#ff3300] to-[#ff7700] text-xs font-bold text-white shadow-sm">
                   {(user.name || user.username || "PL").slice(0, 2).toUpperCase()}
@@ -243,11 +238,10 @@ export const Navbar: React.FC = () => {
                   </div>
                 </div>
                 <ChevronDown
-                  className={`h-4 w-4 transition-transform duration-200 ${
-                    profileDropdownOpen
-                      ? "rotate-180 text-[#ff5500]"
-                      : "text-neutral-400"
-                  }`}
+                  className={`h-4 w-4 transition-transform duration-200 ${profileDropdownOpen
+                    ? "rotate-180 text-[#ff5500]"
+                    : "text-neutral-400"
+                    }`}
                 />
               </button>
 
@@ -383,11 +377,10 @@ export const Navbar: React.FC = () => {
                   key={link.label}
                   href={link.href}
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold ${
-                    isActive
-                      ? "bg-[#ff5500]/15 text-[#ff7722]"
-                      : "text-neutral-300 hover:bg-neutral-800"
-                  }`}
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold ${isActive
+                    ? "bg-[#ff5500]/15 text-[#ff7722]"
+                    : "text-neutral-300 hover:bg-neutral-800"
+                    }`}
                 >
                   <Icon className="h-4 w-4 text-[#ff5500]" />
                   <span>{link.label}</span>
