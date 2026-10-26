@@ -214,3 +214,19 @@ def health_check():
     Health check probe for container orchestrators or monitoring agents.
     """
     return {"status": "healthy"}
+
+from pydantic import BaseModel
+
+class NameUpdateRequest(BaseModel):
+    target_email: str
+    new_name: str
+
+@app.put("/api/users/update-name", tags=["users"])
+def update_user_name(request: NameUpdateRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == request.target_email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    
+    user.name = request.new_name
+    db.commit()
+    return {"status": "success", "new_name": user.name}

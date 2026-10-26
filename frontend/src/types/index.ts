@@ -12,6 +12,7 @@ export interface User {
   email: string;
   whatsapp_number?: string | null;
   whatsapp?: string | null;
+  phone?: string | null;
   game_id?: string | null;
   role: UserRole;
   is_verified?: boolean;

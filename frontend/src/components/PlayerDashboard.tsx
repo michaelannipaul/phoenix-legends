@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import SuperAdminPanel from "./SuperAdminPanel";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -60,6 +59,28 @@ export const PlayerDashboard: React.FC = () => {
   // Feedback states
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  // Editable profile state
+  const [editName, setEditName] = useState(user?.name || "");
+
+  useEffect(() => {
+    if (user?.name) {
+      setEditName(user.name);
+    }
+  }, [user?.name]);
+
+  const handleNameUpdate = async () => {
+    try {
+      const res = await fetch("https://phoenix-legends.onrender.com/api/users/update-name", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_email: user?.email, new_name: editName })
+      });
+      if (res.ok) alert("Name updated successfully!");
+    } catch (err) {
+      alert("Failed to update name.");
+    }
+  };
 
   // Fetch registrations & player's matches
   const fetchPlayerData = useCallback(async () => {
@@ -566,8 +587,44 @@ export const PlayerDashboard: React.FC = () => {
         }}
       />
 
-      {/* Super Admin Boss Override */}
-      <SuperAdminPanel currentUser={user} />
+      {/* Profile Management Section */}
+      <div className="flex flex-col gap-4 mt-6 max-w-md">
+        <div>
+          <label className="text-gray-400 text-sm">Display Name</label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="p-2 bg-gray-800 text-white rounded w-full"
+            />
+            <button
+              onClick={handleNameUpdate}
+              className="bg-blue-600 px-4 rounded font-bold hover:bg-blue-500"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+        <div>
+          <label className="text-gray-400 text-sm">Email (Locked)</label>
+          <input
+            type="text"
+            value={user?.email || ""}
+            disabled
+            className="p-2 bg-gray-900 text-gray-600 rounded w-full cursor-not-allowed"
+          />
+        </div>
+        <div>
+          <label className="text-gray-400 text-sm">Phone (Locked)</label>
+          <input
+            type="text"
+            value={user?.phone || user?.whatsapp_number || ""}
+            disabled
+            className="p-2 bg-gray-900 text-gray-600 rounded w-full cursor-not-allowed"
+          />
+        </div>
+      </div>
     </div>
   );
 };
