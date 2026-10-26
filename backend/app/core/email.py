@@ -10,6 +10,7 @@ Handles real-time and background dispatch of HTML-styled emails via Gmail SMTP:
 import os
 import smtplib
 import logging
+import requests
 from typing import Optional
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -163,76 +164,38 @@ def generate_otp_email_text(recipient_name: Optional[str], otp_code: str) -> str
 
 def send_otp_email(recipient_email: str, otp_code: str, recipient_name: Optional[str] = None) -> bool:
     """
-    Dispatches a real verification email containing the 6-digit OTP code to the recipient
-    using Python's built-in smtplib and email.mime modules via Gmail SMTP.
-
-    Connects to smtp.gmail.com on port 587 using TLS encryption.
-    Safe fallback: If SMTP credentials are not configured, logs a mock dispatch.
+    Dispatches verification email using Brevo HTTP API to bypass Render SMTP blocks.
     """
-    print(f"=== TEST OTP FOR {recipient_email}: {otp_code} ===")
-    return True
-
-    # 1. Check if SMTP credentials are provided
-    if not settings.SMTP_EMAIL or not settings.SMTP_PASSWORD:
-        logger.warning(
-            "[EMAIL SERVICE] SMTP_EMAIL or SMTP_PASSWORD is not configured in .env. "
-            f"Mocking dispatch for {recipient_email}. OTP Code: {otp_code}"
-        )
-        print("\n" + "=" * 65)
-        print(" [EMAIL SERVICE (MOCK FALLBACK)] No SMTP credentials configured.")
-        print(f" Recipient: {recipient_email}")
-        print(f" OTP Code:  {otp_code}")
-        print("=" * 65 + "\n")
-        return False
-
-    # Check if recipient is a dummy/test domain or test runner active
-    is_test_domain = any(recipient_email.lower().endswith(dom) for dom in ("@example.com", "@test.com", "@phoenixlegends.gg", ".test"))
-    if is_test_domain or os.environ.get("TESTING") == "1":
-        logger.info(f"[EMAIL SERVICE] Test environment/domain detected for {recipient_email}. OTP Code: {otp_code}")
-        print(f"\n[EMAIL SERVICE (TEST MODE)] Simulated dispatch for {recipient_email}. OTP Code: {otp_code}\n")
+    api_key = getattr(settings, "BREVO_API_KEY", None) 
+    
+    if not api_key:
+        print(f"=== TEST OTP FOR {recipient_email}: {otp_code} ===")
+        logger.warning("BREVO_API_KEY not found. Printed OTP to console instead.")
         return True
 
-    # 2. Build MIME email message
-    subject = "Phoenix Legends - Account Verification Code"
-    from_header = formataddr((settings.EMAILS_FROM_NAME, settings.SMTP_EMAIL))
+    url = "https://api.brevo.com/v3/smtp/email"
+    headers = {
+        "accept": "application/json",
+        "api-key": api_key,
+        "content-type": "application/json"
+    }
+    
+    # Render the HTML template you already created above
+    html_content = generate_otp_email_html(recipient_name, otp_code)
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = from_header
-    msg["To"] = recipient_email
+    payload = {
+        # IMPORTANT: Change this to the exact email you verified on Brevo!
+        "sender": {"name": "Phoenix Legends", "email": "aniruddhap626@gmail.com"}, 
+        "to": [{"email": recipient_email, "name": recipient_name or "Competitor"}],
+        "subject": "Phoenix Legends - Account Verification Code",
+        "htmlContent": html_content
+    }
 
-    text_body = generate_otp_email_text(recipient_name, otp_code)
-    html_body = generate_otp_email_html(recipient_name, otp_code)
-
-    part_text = MIMEText(text_body, "plain", "utf-8")
-    part_html = MIMEText(html_body, "html", "utf-8")
-
-    msg.attach(part_text)
-    msg.attach(part_html)
-
-    # 3. Connect and send via Gmail SMTP over TLS (Port 587)
     try:
-        logger.info(
-            f"[EMAIL SERVICE] Connecting to {settings.SMTP_SERVER}:{settings.SMTP_PORT} "
-            f"to send verification email to {recipient_email}..."
-        )
-        with smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=5) as server:
-            server.ehlo()
-            if settings.SMTP_TLS:
-                server.starttls()
-                server.ehlo()
-
-            server.login(settings.SMTP_EMAIL, settings.SMTP_PASSWORD)
-            server.send_message(msg)
-
-        logger.info(f"[EMAIL SERVICE] OTP verification email successfully delivered to {recipient_email}")
-        print(f"\n[EMAIL SERVICE] SUCCESS: Real OTP email delivered to {recipient_email} via Gmail SMTP!\n")
+        response = requests.post(url, json=payload, headers=headers)
+        response.raise_for_status()
+        logger.info(f"[EMAIL SERVICE] Brevo HTTP email successfully delivered to {recipient_email}")
         return True
-
     except Exception as exc:
-        logger.error(
-            f"[EMAIL SERVICE] Failed to deliver OTP email to {recipient_email} via SMTP: {exc}",
-            exc_info=True,
-        )
-        print(f"\n[EMAIL SERVICE] ERROR: Failed to deliver OTP email to {recipient_email}: {exc}\n")
+        logger.error(f"[EMAIL SERVICE] Failed to deliver Brevo HTTP email: {exc}")
         return False
