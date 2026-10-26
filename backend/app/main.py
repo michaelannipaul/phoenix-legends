@@ -148,6 +148,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+from fastapi import HTTPException, Header, Depends
+from sqlalchemy.orm import Session
+
+# Adjust these imports based on your actual file locations
+from app.api.deps import get_db 
+from app.models.user import User 
+
+@app.delete("/api/admin/delete-user/{target_email}", tags=["boss-admin"])
+def delete_test_user(
+    target_email: str, 
+    boss_email: str = Header(..., description="Boss authorization required"),
+    db: Session = Depends(get_db)
+):
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+        
+    user = db.query(User).filter(User.email == target_email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Email not found in database.")
+        
+    db.delete(user)
+    db.commit()
+    return {"status": "success", "message": f"{target_email} deleted. Ready for reuse."}
 
 # -----------------------------------------------------------------------------
 # Router Registration
