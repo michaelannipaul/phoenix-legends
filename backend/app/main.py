@@ -154,6 +154,9 @@ from sqlalchemy.orm import Session
 # Adjust these imports based on your actual file locations
 from app.api.deps import get_db 
 from app.models.user import User 
+from app.models.match import MatchFixture
+from app.models.registration import Registration
+from sqlalchemy import or_
 
 @app.delete("/api/admin/delete-user/{target_email}", tags=["boss-admin"])
 def delete_test_user(
@@ -185,6 +188,60 @@ def get_all_users(boss_email: str = Header(None), db: Session = Depends(get_db))
         }
         for u in users
     ]
+
+@app.get("/api/admin/user-stats/{email}", tags=["boss-admin"])
+def get_user_stats(
+    email: str,
+    boss_email: str = Header(None),
+    db: Session = Depends(get_db)
+):
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+    
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    
+    # Total matches played (as player1 or player2)
+    matches_played = db.query(MatchFixture).filter(
+        or_(MatchFixture.player1_id == user.id, MatchFixture.player2_id == user.id)
+    ).count()
+
+    # Match wins
+    match_wins = db.query(MatchFixture).filter(
+        MatchFixture.verified_winner_id == user.id
+    ).count()
+
+    # Tournaments participated in
+    tournaments_participated = db.query(Registration).filter(
+        Registration.user_id == user.id
+    ).count()
+
+    # Tournament championships (won the tournament Final)
+    championships = db.query(MatchFixture).filter(
+        MatchFixture.verified_winner_id == user.id,
+        MatchFixture.is_completed == True,
+        MatchFixture.stage.ilike("%final%"),
+        ~MatchFixture.stage.ilike("%semi%"),
+        ~MatchFixture.stage.ilike("%quarter%"),
+    ).count()
+
+    return {
+        "user": {
+            "id": user.id,
+            "name": user.name or user.username or "Unknown",
+            "email": user.email,
+            "phone": getattr(user, "whatsapp_number", None) or getattr(user, "phone", None) or "",
+            "username": user.username,
+            "role": user.role.value if hasattr(user.role, "value") else str(user.role),
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+        },
+        "total_matches": matches_played,
+        "match_wins": match_wins,
+        "tournaments_participated": tournaments_participated,
+        "tournament_championships": championships,
+        "win_rate": round((match_wins / matches_played * 100), 1) if matches_played > 0 else 0,
+    }
 
 # -----------------------------------------------------------------------------
 # Router Registration

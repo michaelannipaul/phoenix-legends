@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { deletePlatformUser, getAllPlatformUsers } from '../lib/apiClient';
 
 export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
@@ -45,7 +46,12 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
         {users.map((u, i) => (
           <div key={i} className="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700">
             <div>
-              <p className="text-white font-bold">{u.name}</p>
+              <Link
+                href={`/boss-admin/player/${u.email}`}
+                className="text-blue-500 hover:text-blue-400 underline cursor-pointer font-bold block"
+              >
+                {u.name}
+              </Link>
               <p className="text-gray-400 text-sm">{u.email}</p>
               <p className="text-gray-400 text-sm">{u.phone}</p>
             </div>

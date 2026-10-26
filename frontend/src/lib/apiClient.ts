@@ -696,3 +696,15 @@ export const getAllPlatformUsers = async () => {
   if (!response.ok) throw new Error("Failed to fetch users");
   return response.json();
 };
+
+export const getPlayerStats = async (email: string) => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/user-stats/${encodeURIComponent(email)}`, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'boss-email': 'aniruddhap626@gmail.com'
+    }
+  });
+  if (!response.ok) throw new Error("Failed to fetch player stats");
+  return response.json();
+};
