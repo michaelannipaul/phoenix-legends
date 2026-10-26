@@ -172,6 +172,20 @@ def delete_test_user(
     db.commit()
     return {"status": "success", "message": f"{target_email} deleted. Ready for reuse."}
 
+@app.get("/api/admin/users", tags=["boss-admin"])
+def get_all_users(boss_email: str = Header(None), db: Session = Depends(get_db)):
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(status_code=403, detail="Access Denied")
+    users = db.query(User).all()
+    return [
+        {
+            "name": u.name or u.username or "Unknown",
+            "email": u.email,
+            "phone": getattr(u, "whatsapp_number", None) or getattr(u, "phone", None) or "",
+        }
+        for u in users
+    ]
+
 # -----------------------------------------------------------------------------
 # Router Registration
 # -----------------------------------------------------------------------------

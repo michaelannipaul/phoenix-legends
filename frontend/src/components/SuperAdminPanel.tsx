@@ -1,39 +1,60 @@
-import { useState } from 'react';
-import { deletePlatformUser } from '../lib/apiClient'; // Fixed capital C
+import { useState, useEffect } from 'react';
+import { deletePlatformUser, getAllPlatformUsers } from '../lib/apiClient';
 
-// Added TypeScript definition for the currentUser prop
 export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
-    const [target, setTarget] = useState('');
+  const [users, setUsers] = useState<any[]>([]);
 
-    // The Stealth Check: Hides the entire component from other admins/users
-    if (currentUser?.email !== 'aniruddhap626@gmail.com') {
-        return null;
+  useEffect(() => {
+    if (currentUser?.email === 'aniruddhap626@gmail.com') {
+      loadUsers();
     }
+  }, [currentUser]);
 
-    const handleDelete = async () => {
-        if (!confirm(`WIPE ALL DATA FOR ${target}? This is permanent.`)) return;
-        try {
-            await deletePlatformUser(target);
-            alert(`${target} wiped successfully.`);
-            setTarget('');
-        } catch (err) {
-            alert("Error deleting user.");
-        }
-    };
+  const loadUsers = async () => {
+    try {
+      const data = await getAllPlatformUsers();
+      setUsers(data);
+    } catch (err) {
+      console.error("Failed to load users", err);
+    }
+  };
 
-    return (
-        <div className="mt-8 p-4 border border-red-900 bg-black rounded-lg">
-            <h3 className="text-red-500 font-bold mb-2">RESTRICTED: Boss Override</h3>
-            <input
-                type="email"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="Enter user email to wipe..."
-                className="p-2 text-black rounded mr-2"
-            />
-            <button onClick={handleDelete} className="bg-red-600 text-white px-4 py-2 rounded font-bold">
-                Erase User
+  if (currentUser?.email !== 'aniruddhap626@gmail.com') return null;
+
+  const handleDelete = async (targetEmail: string) => {
+    if (!confirm(`WIPE ALL DATA FOR ${targetEmail}? This is permanent.`)) return;
+    try {
+      await deletePlatformUser(targetEmail);
+      alert(`${targetEmail} wiped successfully.`);
+      loadUsers(); // Refresh the list
+    } catch (err) {
+      alert("Error deleting user.");
+    }
+  };
+
+  return (
+    <div className="mt-8 p-4 border border-red-900 bg-black rounded-lg">
+      <div className="flex justify-between items-center mb-6 border-b border-red-900 pb-2">
+        <h3 className="text-red-500 font-bold text-xl">RESTRICTED: Boss Override</h3>
+        <span className="bg-red-900 text-white px-3 py-1 rounded font-bold">
+          Total Strength: {users.length}
+        </span>
+      </div>
+      
+      <div className="flex flex-col gap-4">
+        {users.map((u, i) => (
+          <div key={i} className="flex justify-between items-center bg-gray-900 p-4 rounded border border-gray-700">
+            <div>
+              <p className="text-white font-bold">{u.name}</p>
+              <p className="text-gray-400 text-sm">{u.email}</p>
+              <p className="text-gray-400 text-sm">{u.phone}</p>
+            </div>
+            <button onClick={() => handleDelete(u.email)} className="bg-red-600 text-white px-4 py-2 rounded font-bold hover:bg-red-700">
+              Erase
             </button>
-        </div>
-    );
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

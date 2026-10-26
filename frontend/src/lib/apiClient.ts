@@ -684,3 +684,15 @@ export const deletePlatformUser = async (targetEmail: string) => {
   if (!response.ok) throw new Error("Failed to delete user");
   return response.json();
 };
+
+export const getAllPlatformUsers = async () => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/users`, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'boss-email': 'aniruddhap626@gmail.com'
+    }
+  });
+  if (!response.ok) throw new Error("Failed to fetch users");
+  return response.json();
+};
