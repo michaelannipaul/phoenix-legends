@@ -166,7 +166,7 @@ def send_otp_email(recipient_email: str, otp_code: str, recipient_name: Optional
     """
     Dispatches verification email using Brevo HTTP API to bypass Render SMTP blocks.
     """
-    api_key = getattr(settings, "BREVO_API_KEY", None) 
+    api_key = os.getenv("BREVO_API_KEY") 
     
     if not api_key:
         print(f"=== TEST OTP FOR {recipient_email}: {otp_code} ===")
