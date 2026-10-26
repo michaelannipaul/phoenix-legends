@@ -76,7 +76,10 @@ export const PlayerDashboard: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target_email: user?.email, new_name: editName })
       });
-      if (res.ok) alert("Name updated successfully!");
+      if (res.ok) {
+        alert("Name updated successfully!");
+        window.location.reload(); // Forces the UI to fetch the fresh name
+      }
     } catch (err) {
       alert("Failed to update name.");
     }
@@ -446,11 +449,10 @@ export const PlayerDashboard: React.FC = () => {
                         {tourney?.game_type || "EA FC / PES"}
                       </span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          reg.payment_status === "free"
-                            ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
-                            : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
-                        }`}
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${reg.payment_status === "free"
+                          ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
+                          : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
+                          }`}
                       >
                         Payment: {reg.payment_status}
                       </span>
@@ -527,11 +529,10 @@ export const PlayerDashboard: React.FC = () => {
                       {m.stage} • Match #{m.id}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        m.is_completed
-                          ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
-                          : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
-                      }`}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${m.is_completed
+                        ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
+                        : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
+                        }`}
                     >
                       {m.is_completed ? "Finished" : "Scheduled"}
                     </span>
