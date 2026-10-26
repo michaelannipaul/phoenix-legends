@@ -32,7 +32,7 @@ import {
 
 export const PlayerDashboard: React.FC = () => {
   const router = useRouter();
-  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, updateUser } = useAuth();
 
   // Strict Authentication Guard
   useEffect(() => {
@@ -77,6 +77,23 @@ export const PlayerDashboard: React.FC = () => {
         body: JSON.stringify({ target_email: user?.email, new_name: editName })
       });
       if (res.ok) {
+        // Update local session storage (localStorage) so reloaded components read the fresh name
+        try {
+          const storedUser = localStorage.getItem("phoenix_user");
+          if (storedUser) {
+            const parsed = JSON.parse(storedUser);
+            parsed.name = editName;
+            localStorage.setItem("phoenix_user", JSON.stringify(parsed));
+          } else if (user) {
+            localStorage.setItem("phoenix_user", JSON.stringify({ ...user, name: editName }));
+          }
+        } catch (storageErr) {
+          console.error("Failed to update user in localStorage", storageErr);
+        }
+
+        // Update in-memory AuthContext user state immediately
+        updateUser({ name: editName });
+
         alert("Name updated successfully!");
         window.location.reload(); // Forces the UI to fetch the fresh name
       }

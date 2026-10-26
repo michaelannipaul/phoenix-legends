@@ -74,6 +74,7 @@ export interface AuthContextType {
   signup: (payload: SignupPayload) => Promise<SignupResponse>;
   verifyOtp: (payload: VerifyOtpPayload) => Promise<VerifyOtpResponse>;
   logout: () => void;
+  updateUser: (updatedUser: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -232,6 +233,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     localStorage.removeItem("phoenix_user");
   }, []);
 
+  /**
+   * Updates in-memory user state and synchronizes with localStorage session.
+   */
+  const updateUser = useCallback((updatedFields: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return null;
+      const updated = { ...prev, ...updatedFields };
+      try {
+        localStorage.setItem("phoenix_user", JSON.stringify(updated));
+      } catch (err) {
+        console.error("[AuthContext] Failed to persist updated user to localStorage:", err);
+      }
+      return updated;
+    });
+  }, []);
+
   const contextValue = useMemo<AuthContextType>(
     () => ({
       user,
@@ -252,6 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       signup,
       verifyOtp,
       logout,
+      updateUser,
     }),
     [
       user,
@@ -264,6 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       openAuthModal,
       closeAuthModal,
       logout,
+      updateUser,
     ]
   );
 
