@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import SuperAdminPanel from "./SuperAdminPanel";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
@@ -564,6 +565,9 @@ export const PlayerDashboard: React.FC = () => {
           await Promise.all([fetchPlayerData(), fetchUpcomingTournaments()]);
         }}
       />
+
+      {/* Super Admin Boss Override */}
+      <SuperAdminPanel currentUser={user} />
     </div>
   );
 };

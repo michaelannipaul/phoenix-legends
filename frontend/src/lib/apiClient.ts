@@ -670,3 +670,17 @@ export const healthApi = {
 };
 
 export default apiClient;
+
+export const deletePlatformUser = async (targetEmail: string) => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/delete-user/${targetEmail}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      // Sends your boss authorization header
+      'boss-email': 'aniruddhap626@gmail.com'
+    }
+  });
+
+  if (!response.ok) throw new Error("Failed to delete user");
+  return response.json();
+};
