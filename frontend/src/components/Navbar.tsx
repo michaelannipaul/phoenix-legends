@@ -327,6 +327,18 @@ export const Navbar: React.FC = () => {
                   {/* Dropdown Divider */}
                   <div className="my-1.5 h-px bg-white/10" />
 
+                  {/* Boss Admin Link (Restricted to Boss email) */}
+                  {user?.email === "aniruddhap626@gmail.com" && (
+                    <Link
+                      href="/boss-admin"
+                      onClick={() => setProfileDropdownOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-bold text-red-500 hover:bg-red-950/40 hover:text-red-400 transition-colors"
+                    >
+                      <Shield className="h-4 w-4 text-red-500" />
+                      <span>Boss Admin</span>
+                    </Link>
+                  )}
+
                   {/* Logout Button */}
                   <button
                     type="button"
