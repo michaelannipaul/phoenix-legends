@@ -428,43 +428,49 @@ export const ArenaChat: React.FC = () => {
 
   return (
     <>
-      {/* Floating Trigger Button */}
+      {/* Circular Floating Action Button (FAB) */}
       <button
         id="global-chat-trigger"
         onClick={handleToggleChat}
-        aria-label="Toggle Global Arena Chat & AI Guide"
-        className={`fixed bottom-5 right-5 z-40 flex items-center gap-2.5 rounded-full px-4 py-3 shadow-[0_4px_25px_rgba(255,85,0,0.4)] transition-all duration-300 cursor-pointer ${isOpen
-          ? "bg-[#181820] text-neutral-300 border border-[#2e2e38] hover:border-[#ff5500]/60"
-          : "bg-gradient-to-r from-[#ff3300] to-[#ff6600] text-white hover:from-[#ff4411] hover:to-[#ff7711] hover:scale-105 hover:shadow-[0_4px_30px_rgba(255,85,0,0.6)]"
-          }`}
+        aria-label={isOpen ? "Close Arena Chat" : "Open Arena Chat & AI Guide"}
+        title={isOpen ? "Close Chat" : "Arena Chat & AI Guide"}
+        className={`fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full shadow-[0_4px_25px_rgba(255,85,0,0.45)] transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer ${
+          isOpen
+            ? "bg-[#181820] text-neutral-300 border border-[#2e2e38] hover:border-[#ff5500]/60 hover:text-white"
+            : "bg-gradient-to-tr from-[#ff3300] via-[#ff5500] to-[#ff7700] text-white hover:shadow-[0_6px_35px_rgba(255,85,0,0.65)]"
+        }`}
       >
-        <div className="relative">
-          <MessageSquare className="w-5 h-5" />
+        <div className="relative flex items-center justify-center">
+          <MessageSquare className="w-6 h-6" />
+
+          {/* Unread message count badge */}
           {unreadLiveCount > 0 && !isOpen && (
-            <span className="absolute -top-1.5 -right-2 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[10px] font-black text-white ring-2 ring-[#0a0a0c] animate-bounce">
+            <span className="absolute -top-2.5 -right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-[10px] font-black text-white ring-2 ring-[#0a0a0c] animate-bounce">
               {unreadLiveCount > 9 ? "9+" : unreadLiveCount}
             </span>
           )}
+
+          {/* Connection status indicator dot */}
+          {!isOpen && (
+            <span
+              className={`absolute -bottom-2 -right-2 h-3.5 w-3.5 rounded-full border-2 border-[#0a0a0c] ${
+                connectionStatus === "connected"
+                  ? "bg-emerald-400"
+                  : connectionStatus === "connecting"
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-red-500"
+              }`}
+              title={`Connection: ${connectionStatus}`}
+            />
+          )}
         </div>
-        <span className="text-xs font-bold font-display uppercase tracking-wider hidden sm:inline">
-          {isOpen ? "Close Chat" : "Arena Chat & AI"}
-        </span>
-        <span
-          className={`h-2 w-2 rounded-full ${connectionStatus === "connected"
-            ? "bg-emerald-400 animate-pulse"
-            : connectionStatus === "connecting"
-              ? "bg-amber-400 animate-ping"
-              : "bg-red-500"
-            }`}
-          title={`Status: ${connectionStatus}`}
-        />
       </button>
 
-      {/* Main Floating Chat Panel */}
+      {/* Main Floating Chat Panel (Positioned above the FAB) */}
       {isOpen && (
         <div
           id="global-chatbox-panel"
-          className="fixed bottom-20 right-4 sm:right-6 w-[92vw] sm:w-[390px] h-[550px] max-h-[82vh] z-50 flex flex-col rounded-2xl border border-[#2a2a35] bg-[#0c0c11]/98 backdrop-blur-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_35px_rgba(255,85,0,0.22)] overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-200"
+          className="fixed bottom-24 right-4 sm:right-6 w-[92vw] sm:w-[400px] h-[560px] max-h-[calc(100vh-120px)] z-50 flex flex-col rounded-2xl border border-[#2a2a35] bg-[#0c0c11]/98 backdrop-blur-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_35px_rgba(255,85,0,0.22)] overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200"
         >
           {/* Top Header */}
           <div className="flex items-center justify-between border-b border-[#22222a] bg-[#121218]/95 px-4 py-3">
