@@ -131,11 +131,11 @@ app = FastAPI(
         "- **JWT Authentication** (Registration, Login, Role-Based Access Control).\n"
         "- **Tournament Management** (FC & PES, Prize Pools, Paid/Free Entry).\n"
         "- **Player Registration System** (Unique tournament entries & payment tracking).\n"
-        "- **Full CORS Support** for Next.js (http://localhost:3000)."
+        "- **Secure Production CORS Configuration** restricted to https://phoenix-legends.vercel.app."
     ),
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
 
@@ -144,19 +144,16 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # -----------------------------------------------------------------------------
-# CORS Middleware Configuration
+# CORS Middleware Configuration (Production Hardened)
 # -----------------------------------------------------------------------------
-# Configured specifically for Next.js frontend running on localhost:3000
-# Allows credentials (cookies, authorization headers), all standard HTTP methods,
-# and custom request headers.
+# Restricted exclusively to the live frontend domain without wildcards or localhost.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "https://phoenix-legends.vercel.app"],
+    allow_origins=["https://phoenix-legends.vercel.app"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-from fastapi import HTTPException, Header, Depends
 from sqlalchemy.orm import Session
 
 # Adjust these imports based on your actual file locations
