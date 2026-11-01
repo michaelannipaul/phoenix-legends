@@ -202,6 +202,16 @@ export const Footer: React.FC = () => {
             <div className="text-sm text-gray-500 hover:text-gray-300 transition-colors">
               Maintained by Aniruddha Paul
             </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              For brand advertisement or sponsorship inquiries, please DM us via the{" "}
+              <Link
+                href="/contact"
+                className="text-neutral-400 hover:text-[#ff5500] underline transition-colors"
+              >
+                Contact Us
+              </Link>{" "}
+              page.
+            </p>
           </div>
 
           {/* Right: Working Legal Links & Contact Us */}
