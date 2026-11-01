@@ -1,11 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tournament } from "@/types";
-import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel } from "lucide-react";
+import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel, CreditCard } from "lucide-react";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { useAuth } from "@/context/AuthContext";
+import { createRazorpayOrder, verifyRazorpayPayment } from "@/lib/apiClient";
 
 interface TournamentCardProps {
   tournament: Tournament;
@@ -21,6 +23,10 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
   isRegistering = false,
 }) => {
   const router = useRouter();
+  const { user, isAuthenticated, openAuthModal } = useAuth();
+  const [isPaying, setIsPaying] = useState(false);
+  const [paymentCompleted, setPaymentCompleted] = useState(false);
+
   const isFC = tournament.game_type === "FC";
   const isFree = tournament.entry_fee === 0;
   const maxPlayers = tournament.max_players || 64;
@@ -28,6 +34,111 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
     100,
     Math.round((tournament.registered_players_count / maxPlayers) * 100)
   );
+
+  /**
+   * Dynamically injects and loads the official Razorpay Checkout SDK script.
+   */
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (typeof window !== "undefined" && (window as any).Razorpay) {
+        resolve(true);
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  /**
+   * Handles initiating the Razorpay checkout flow, creating an Order ID on the backend,
+   * opening the Razorpay modal, and verifying the cryptographically signed transaction.
+   */
+  const handleRazorpayPayment = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+
+    if (!isAuthenticated || !user) {
+      if (openAuthModal) openAuthModal("login");
+      else router.push("/login");
+      return;
+    }
+
+    setIsPaying(true);
+    try {
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded) {
+        alert("Razorpay checkout SDK failed to load. Please check your network connection.");
+        setIsPaying(false);
+        return;
+      }
+
+      // 1. Generate Order ID from Backend
+      const orderData = await createRazorpayOrder({
+        tournament_id: tournament.id,
+        inr_amount: tournament.entry_fee,
+        user_email: user.email,
+      });
+
+      // 2. Configure and Open Checkout Popup
+      const options = {
+        key: orderData.key_id || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_test_placeholder",
+        amount: orderData.amount_paise || tournament.entry_fee * 100,
+        currency: "INR",
+        name: "Phoenix Legends Esports",
+        description: `Entry Fee for ${tournament.title}`,
+        image: "/favicon.ico",
+        order_id: orderData.order_id,
+        prefill: {
+          name: user.name || user.username || "",
+          email: user.email || "",
+          contact: user.phone || user.whatsapp_number || "",
+        },
+        theme: {
+          color: "#ff5500",
+        },
+        handler: async function (response: any) {
+          try {
+            // 3. Verify Payment Signature on Backend
+            const verifyRes = await verifyRazorpayPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              tournament_id: tournament.id,
+              user_email: user.email,
+            });
+
+            alert(verifyRes.message || "Payment verified! You are now enrolled in the tournament.");
+            setPaymentCompleted(true);
+            router.refresh();
+          } catch (verifyErr: any) {
+            console.error("Payment verification error:", verifyErr);
+            alert(verifyErr.message || "Payment verification failed. Please contact support.");
+          } finally {
+            setIsPaying(false);
+          }
+        },
+        modal: {
+          ondismiss: function () {
+            setIsPaying(false);
+          },
+        },
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on("payment.failed", function (response: any) {
+        alert(`Payment failed: ${response.error?.description || "Transaction cancelled"}`);
+        setIsPaying(false);
+      });
+      rzp.open();
+    } catch (err: any) {
+      console.error("Payment initiation error:", err);
+      alert(err?.message || "Failed to initialize payment.");
+      setIsPaying(false);
+    }
+  };
 
   const formattedDate = new Date(tournament.start_date).toLocaleDateString(
     "en-US",
@@ -190,34 +301,54 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
             <span>Enter Live Auction</span>
           </Link>
         )}
-        {isRegistered ? (
+        {isRegistered || paymentCompleted ? (
           <div className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 py-2.5 text-sm font-bold text-emerald-400">
             <CheckCircle className="h-4 w-4" />
             <span>Enrolled in Tournament</span>
           </div>
         ) : tournament.status === "upcoming" ? (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              if (onRegister) {
-                onRegister(tournament.id);
-              }
-            }}
-            disabled={isRegistering}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3300] to-[#ff6600] py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(255,85,0,0.35)] transition-all duration-200 hover:from-[#ff4411] hover:to-[#ff7711] hover:shadow-[0_0_25px_rgba(255,85,0,0.6)] active:scale-[0.98] disabled:opacity-50"
-          >
-            {isRegistering ? (
-              <span className="flex items-center gap-2">
-                <LoadingSpinner size="sm" variant="football" />
-                Registering...
-              </span>
-            ) : (
-              <>
-                <span>Register Now</span>
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
-          </button>
+          !isFree ? (
+            <button
+              onClick={handleRazorpayPayment}
+              disabled={isPaying}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(16,185,129,0.35)] transition-all duration-200 hover:from-emerald-500 hover:to-teal-500 hover:shadow-[0_0_25px_rgba(16,185,129,0.6)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            >
+              {isPaying ? (
+                <span className="flex items-center gap-2">
+                  <LoadingSpinner size="sm" variant="football" />
+                  Connecting Razorpay...
+                </span>
+              ) : (
+                <>
+                  <CreditCard className="h-4 w-4 text-emerald-200" />
+                  <span>Pay ₹{tournament.entry_fee.toLocaleString('en-IN')} &amp; Register</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onRegister) {
+                  onRegister(tournament.id);
+                }
+              }}
+              disabled={isRegistering}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3300] to-[#ff6600] py-2.5 text-sm font-bold text-white shadow-[0_0_15px_rgba(255,85,0,0.35)] transition-all duration-200 hover:from-[#ff4411] hover:to-[#ff7711] hover:shadow-[0_0_25px_rgba(255,85,0,0.6)] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            >
+              {isRegistering ? (
+                <span className="flex items-center gap-2">
+                  <LoadingSpinner size="sm" variant="football" />
+                  Registering...
+                </span>
+              ) : (
+                <>
+                  <span>Register Free</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          )
         ) : tournament.status === "ongoing" ? (
           <Link
             href={`/tournaments/${tournament.id}`}

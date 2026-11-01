@@ -726,3 +726,24 @@ export const createRazorpayOrder = async (payload: {
   if (!response.ok) throw new Error("Failed to create Razorpay order");
   return response.json();
 };
+
+export const verifyRazorpayPayment = async (payload: {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+  tournament_id: number;
+  user_email: string;
+}) => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/payments/verify`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || "Payment verification failed");
+  }
+  return response.json();
+};

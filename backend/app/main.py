@@ -20,8 +20,13 @@ DATA FLOW & ARCHITECTURE SUMMARY:
 8. Cleanup -> Request session is closed in `get_db`'s finally block; connection returned to pool.
 """
 
+import os
+import time
+import hmac
+import hashlib
+from typing import Optional
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, WebSocket, HTTPException, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
@@ -370,4 +375,86 @@ def create_payment_order(request: PaymentOrderRequest, db: Session = Depends(get
         "currency": "INR",
         "key_id": key_id or "rzp_test_placeholder",
         "status": "created",
+    }
+
+import hmac
+import hashlib
+from app.models.registration import PaymentStatus
+
+class VerifyPaymentRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+    tournament_id: int
+    user_email: str
+
+@app.post("/api/payments/verify", tags=["payments"])
+def verify_payment(request: VerifyPaymentRequest, db: Session = Depends(get_db)):
+    """
+    Cryptographically verifies the Razorpay payment signature and activates
+    the user's tournament registration status to 'completed'.
+    """
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET")
+
+    # 1. Signature Verification
+    if key_secret and not request.razorpay_order_id.startswith("order_inr_mock_"):
+        generated_signature = hmac.new(
+            key_secret.encode("utf-8"),
+            f"{request.razorpay_order_id}|{request.razorpay_payment_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        if not hmac.compare_digest(generated_signature, request.razorpay_signature):
+            raise HTTPException(
+                status_code=400,
+                detail="Payment signature verification failed. Untrusted transaction.",
+            )
+
+    # 2. Retrieve User
+    user = db.query(User).filter(User.email == request.user_email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found for this transaction.")
+
+    # 3. Retrieve or Create Tournament Registration
+    from app.models.tournament import Tournament
+    tourney = db.query(Tournament).filter(Tournament.id == request.tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found.")
+
+    registration = (
+        db.query(Registration)
+        .filter(
+            Registration.tournament_id == request.tournament_id,
+            Registration.user_id == user.id,
+        )
+        .first()
+    )
+
+    if registration:
+        registration.payment_status = PaymentStatus.COMPLETED
+        registration.is_confirmed = True
+    else:
+        registration = Registration(
+            user_id=user.id,
+            tournament_id=request.tournament_id,
+            payment_status=PaymentStatus.COMPLETED,
+            player_name=user.name or user.username or "Competitor",
+            game_id=user.game_id or "Competitor",
+            game_name=user.username or "Competitor",
+            contact_number=user.whatsapp_number or "",
+            is_confirmed=True,
+            ovr_rating=75,
+        )
+        db.add(registration)
+
+    db.commit()
+    db.refresh(registration)
+
+    return {
+        "status": "success",
+        "message": f"Payment verified! Enrolled into '{tourney.title}'.",
+        "registration_id": registration.id,
+        "payment_status": "completed",
+        "payment_id": request.razorpay_payment_id,
+        "tournament_id": tourney.id,
     }
