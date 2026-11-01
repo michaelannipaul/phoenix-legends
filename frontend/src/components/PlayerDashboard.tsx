@@ -124,7 +124,7 @@ export const PlayerDashboard: React.FC = () => {
     setIsLoadingTourneys(true);
     try {
       const data = await tournamentApi.getAll({ status: "upcoming" });
-      setUpcomingTournaments(data);
+      setUpcomingTournaments(data.filter((t) => !t.is_deleted));
     } catch {
       // Fallback
     } finally {

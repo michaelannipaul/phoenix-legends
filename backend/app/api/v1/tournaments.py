@@ -88,8 +88,8 @@ def list_tournaments(
     """
     List tournaments with optional filters and registration count aggregation.
     """
-    # Base query for tournaments
-    query = db.query(Tournament)
+    # Base query for tournaments (exclude soft-deleted records for public endpoints)
+    query = db.query(Tournament).filter(Tournament.is_deleted == False)
 
     # Apply optional filter: Game Type (FC or PES)
     if game_type is not None:
@@ -116,7 +116,7 @@ def list_tournaments(
     for t in tournaments:
         reg_count = (
             db.query(func.count(Registration.id))
-            .filter(Registration.tournament_id == t.id)
+            .filter(Registration.tournament_id == t.id, Registration.is_deleted == False)
             .scalar()
             or 0
         )
@@ -157,7 +157,12 @@ def list_my_registrations(
     """
     registrations = (
         db.query(Registration)
-        .filter(Registration.user_id == current_user.id)
+        .join(Tournament, Registration.tournament_id == Tournament.id)
+        .filter(
+            Registration.user_id == current_user.id,
+            Registration.is_deleted == False,
+            Tournament.is_deleted == False,
+        )
         .order_by(Registration.registration_date.desc())
         .all()
     )
@@ -537,7 +542,7 @@ def dismiss_tournament_registration(
     Dismiss and revoke a competitor's registration for a tournament.
     Enforces that only authenticated admins can invoke this deletion.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
     if not tournament:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -604,7 +609,7 @@ def get_tournament_roster_document(
     Generates an official Federation Document for tournament competitors.
     Used by tournament administrators, organizers, and casters.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
     if not tournament:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
 
@@ -772,13 +777,13 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
     """
     Returns single tournament with computed registered players count.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
     if not tournament:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
 
     reg_count = (
         db.query(func.count(Registration.id))
-        .filter(Registration.tournament_id == tournament.id)
+        .filter(Registration.tournament_id == tournament.id, Registration.is_deleted == False)
         .scalar()
         or 0
     )
@@ -816,7 +821,7 @@ def list_tournament_registrations(
     """
     registrations = (
         db.query(Registration)
-        .filter(Registration.tournament_id == tournament_id)
+        .filter(Registration.tournament_id == tournament_id, Registration.is_deleted == False)
         .order_by(Registration.registration_date.asc())
         .all()
     )
@@ -846,7 +851,7 @@ def get_tournament_squads(
     """
     Returns all registered squads and their 25-man rosters for a tournament.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
     if not tournament:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -956,7 +961,7 @@ def generate_knockout_bracket(
     Auto-generates the Knockout Match records from the top players of the Group Stage.
     Creates a linked tree structure where preliminary round matches link to parent rounds via next_match_id.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
     if not tournament:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -99,6 +99,13 @@ class Tournament(Base):
         nullable=False,
         index=True,
     )
+    is_deleted = Column(
+        Boolean,
+        default=False,
+        nullable=False,
+        index=True,
+        doc="Soft delete flag to preserve financial and audit trails",
+    )
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

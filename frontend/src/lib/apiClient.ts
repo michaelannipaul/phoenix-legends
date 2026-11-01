@@ -749,6 +749,23 @@ export const deleteTournamentAdmin = async (tournamentId: number) => {
   return response.json();
 };
 
+export const getBossTournaments = async (): Promise<Tournament[]> => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'boss-email': 'aniruddhap626@gmail.com',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/tournaments`, {
+    method: 'GET',
+    headers,
+  });
+  if (!response.ok) throw new Error("Failed to fetch admin tournaments");
+  return response.json();
+};
+
 export const getBossRegistrations = async () => {
   const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/registrations`, {
     method: 'GET',

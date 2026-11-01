@@ -37,6 +37,7 @@ export interface Tournament {
   start_date: string;
   status: TournamentStatus;
   created_at?: string;
+  is_deleted?: boolean;
   registered_players_count: number;
   max_players?: number;
   format?: string;
@@ -54,6 +55,7 @@ export interface Registration {
   game_name?: string | null;
   contact_number?: string | null;
   is_confirmed?: boolean;
+  is_deleted?: boolean;
   auction_tier?: AuctionTier | null;
   base_price?: number;
   sold_to_franchise_id?: number | null;

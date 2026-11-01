@@ -91,7 +91,11 @@ async function getTournamentDetails(id: string) {
       return null;
     }
 
-    return await res.json();
+    const data = await res.json();
+    if (data?.is_deleted) {
+      return null;
+    }
+    return data;
   } catch {
     // Network errors (e.g. ECONNREFUSED, timeout) return null fallback gracefully
     return null;

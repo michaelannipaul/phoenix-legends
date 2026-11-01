@@ -40,6 +40,7 @@ class RegistrationResponse(BaseModel):
     ovr_rating: Optional[int] = 75
     contact_number: Optional[str] = None
     is_confirmed: Optional[bool] = True
+    is_deleted: bool = False
     razorpay_order_id: Optional[str] = None
     razorpay_payment_id: Optional[str] = None
 

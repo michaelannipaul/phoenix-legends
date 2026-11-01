@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin } from "@/lib/apiClient";
+import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin, getBossTournaments } from "@/lib/apiClient";
 import {
   Tournament,
   GameType,
@@ -47,6 +47,7 @@ import {
   Clock,
   TrendingUp,
   Gavel,
+  Archive,
 } from "lucide-react";
 import { RosterDocumentModal } from "@/components/RosterDocumentModal";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
@@ -155,7 +156,16 @@ export const AdminDashboard: React.FC = () => {
   const fetchTournaments = useCallback(async () => {
     setLoadingTournaments(true);
     try {
-      const data = await tournamentApi.getAll();
+      let data: Tournament[];
+      if (user?.email === "aniruddhap626@gmail.com") {
+        try {
+          data = await getBossTournaments();
+        } catch {
+          data = await tournamentApi.getAll();
+        }
+      } else {
+        data = await tournamentApi.getAll();
+      }
       setTournaments(data);
       if (data.length > 0 && !selectedTournamentId) {
         setSelectedTournamentId(data[0].id);
@@ -165,7 +175,7 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setLoadingTournaments(false);
     }
-  }, [selectedTournamentId]);
+  }, [selectedTournamentId, user?.email]);
 
   // 2. Fetch Fixtures for Selected Tournament
   const fetchFixtures = useCallback(async (tourneyId: number) => {
@@ -302,7 +312,7 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Super Admin: Delete Tournament
+  // Super Admin: Delete Tournament (Soft Delete)
   const handleConfirmDeleteTournament = async () => {
     if (!tournamentToDelete) return;
     if (confirmDeleteInput.trim().toUpperCase() !== 'DELETE' && confirmDeleteInput.trim() !== tournamentToDelete.title) {
@@ -313,7 +323,7 @@ export const AdminDashboard: React.FC = () => {
     setIsDeletingTourney(true);
     try {
       const res = await deleteTournamentAdmin(tournamentToDelete.id);
-      setSuccessMsg(res.message || `Tournament '${tournamentToDelete.title}' and associated registrations deleted.`);
+      setSuccessMsg(res.message || `Tournament '${tournamentToDelete.title}' has been archived and hidden from public pages.`);
       setTournamentToDelete(null);
       await fetchTournaments();
     } catch (err: any) {
@@ -1074,10 +1084,20 @@ export const AdminDashboard: React.FC = () => {
                     onClick={() => setSelectedTournamentId(t.id)}
                   >
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="rounded px-2 py-0.5 text-[10px] font-bold text-[#ff7722] bg-[#ff5500]/15 border border-[#ff5500]/30 font-display">
                           {t.game_type}
                         </span>
+                        {t.is_deleted ? (
+                          <span className="rounded px-2 py-0.5 text-[10px] font-bold text-red-400 bg-red-950/80 border border-red-500/40 uppercase tracking-wider font-display flex items-center gap-1 shadow-sm">
+                            <Archive className="w-3 h-3" />
+                            Archived
+                          </span>
+                        ) : (
+                          <span className="rounded px-2 py-0.5 text-[10px] font-bold text-emerald-400 bg-emerald-950/80 border border-emerald-500/30 uppercase tracking-wider font-display">
+                            Active
+                          </span>
+                        )}
                         {t.is_auction && (
                           <span className="rounded px-2 py-0.5 text-[10px] font-bold text-amber-400 bg-amber-500/15 border border-amber-500/30 font-display flex items-center gap-1">
                             <Gavel className="w-3 h-3" />
@@ -1161,19 +1181,29 @@ export const AdminDashboard: React.FC = () => {
                           Manage Draws →
                         </button>
                         {user?.email === "aniruddhap626@gmail.com" && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setTournamentToDelete(t);
-                              setConfirmDeleteInput("");
-                            }}
-                            className="px-2 py-0.5 rounded bg-red-950/60 hover:bg-red-600 border border-red-800/60 text-red-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
-                            title="Super Admin: Permanently Delete Tournament"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
-                          </button>
+                          t.is_deleted ? (
+                            <span
+                              className="px-2 py-0.5 rounded bg-red-950/40 border border-red-900/40 text-red-400 text-xs font-semibold cursor-not-allowed flex items-center gap-1"
+                              title="Tournament Archived (Audit Trail Preserved)"
+                            >
+                              <Archive className="w-3 h-3" />
+                              <span>Archived</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTournamentToDelete(t);
+                                setConfirmDeleteInput("");
+                              }}
+                              className="px-2 py-0.5 rounded bg-red-950/60 hover:bg-red-600 border border-red-800/60 text-red-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                              title="Super Admin: Soft-Delete Tournament"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          )
                         )}
                       </div>
                     </div>
@@ -2500,18 +2530,18 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-xl font-black uppercase tracking-tight text-white font-display">
-                  DELETE TOURNAMENT
+                  SOFT DELETE &amp; ARCHIVE TOURNAMENT
                 </h3>
-                <span className="text-xs text-red-400 font-semibold uppercase">Permanent Super Admin Action</span>
+                <span className="text-xs text-red-400 font-semibold uppercase">Financial Audit Trails Preserved</span>
               </div>
             </div>
 
             <div className="rounded-xl border border-red-800/40 bg-red-950/30 p-4 mb-5 text-xs text-neutral-300 space-y-2">
               <p>
-                You are about to permanently delete tournament: <strong className="text-white">'{tournamentToDelete.title}'</strong> (ID #{tournamentToDelete.id}).
+                You are archiving tournament: <strong className="text-white">'{tournamentToDelete.title}'</strong> (ID #{tournamentToDelete.id}).
               </p>
-              <p className="text-red-300 font-bold">
-                ⚠️ CASCADE WARNING: Deleting this tournament will permanently purge all enrolled competitor registrations, match brackets, and fixtures from the database.
+              <p className="text-red-300 font-semibold">
+                🛡️ AUDIT PRESERVED: This tournament and associated registrations will be marked as archived (is_deleted = True) and hidden from public player pages. All financial audit trails, player registrations, and Razorpay Order/Payment IDs will remain securely stored in the database for compliance and accounting.
               </p>
             </div>
 
@@ -2549,7 +2579,7 @@ export const AdminDashboard: React.FC = () => {
                 className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(239,68,68,0.5)] cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
-                <span>{isDeletingTourney ? 'Deleting...' : 'Delete Tournament'}</span>
+                <span>{isDeletingTourney ? 'Archiving...' : 'Confirm Soft Delete'}</span>
               </button>
             </div>
           </div>

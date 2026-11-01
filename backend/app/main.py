@@ -278,16 +278,52 @@ def delete_tournament_admin(
     tournament_title = tournament.title
     reg_count = len(tournament.registrations) if tournament.registrations else 0
 
-    # Delete tournament; cascade deletes registrations, fixtures, squads, announcements
-    db.delete(tournament)
+    # Soft delete: update is_deleted to True rather than dropping the row to preserve financial audit trails
+    tournament.is_deleted = True
+    if tournament.registrations:
+        for reg in tournament.registrations:
+            reg.is_deleted = True
     db.commit()
 
     return {
         "status": "success",
-        "message": f"Tournament '{tournament_title}' (ID {tournament_id}) and {reg_count} associated registration(s) deleted successfully.",
+        "message": f"Tournament '{tournament_title}' (ID {tournament_id}) and {reg_count} associated registration(s) archived (soft-deleted) successfully.",
         "tournament_id": tournament_id,
-        "registrations_deleted": reg_count,
+        "is_deleted": True,
+        "registrations_archived": reg_count,
     }
+
+
+@app.get("/api/admin/tournaments", tags=["boss-admin"])
+def get_all_tournaments_boss(
+    boss_email: Optional[str] = Header(None),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns ALL tournaments (including soft-deleted ones marked with is_deleted=True)
+    strictly for the Super Admin dashboard to preserve financial audit trails.
+    """
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+
+    from app.models.tournament import Tournament
+    tournaments = db.query(Tournament).order_by(Tournament.start_date.desc()).all()
+    results = []
+    for t in tournaments:
+        results.append({
+            "id": t.id,
+            "title": t.title,
+            "game_type": t.game_type,
+            "format_type": t.format_type,
+            "entry_fee": t.entry_fee,
+            "prize_pool": t.prize_pool,
+            "start_date": t.start_date.isoformat() if t.start_date else None,
+            "status": t.status.value if hasattr(t.status, "value") else str(t.status),
+            "is_deleted": bool(t.is_deleted),
+            "registered_players_count": len([r for r in t.registrations if not r.is_deleted]) if t.registrations else 0,
+            "total_audit_registrations": len(t.registrations) if t.registrations else 0,
+        })
+    return results
 
 
 @app.get("/api/admin/registrations", tags=["boss-admin"])
@@ -321,6 +357,7 @@ def get_all_registrations_admin(
             "razorpay_order_id": r.razorpay_order_id or "—",
             "razorpay_payment_id": r.razorpay_payment_id or "—",
             "is_confirmed": r.is_confirmed,
+            "is_deleted": bool(r.is_deleted),
             "registration_date": r.registration_date.isoformat() if r.registration_date else None,
         })
     return results

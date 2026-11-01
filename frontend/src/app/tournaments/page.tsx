@@ -44,15 +44,15 @@ export default function TournamentsPage() {
     try {
       const data = await tournamentApi.getAll();
       if (data && data.length > 0) {
-        setTournaments(data);
+        setTournaments(data.filter((t) => !t.is_deleted));
       } else {
         // Fallback to rich mock data if DB is empty
-        setTournaments(MOCK_TOURNAMENTS);
+        setTournaments(MOCK_TOURNAMENTS.filter((t) => !t.is_deleted));
       }
     } catch (err: unknown) {
       console.warn("Could not reach backend API, loading offline data:", err);
       // If error occurs, still present rich tournaments so UI is always functional
-      setTournaments(MOCK_TOURNAMENTS);
+      setTournaments(MOCK_TOURNAMENTS.filter((t) => !t.is_deleted));
       setIsError(true);
       setErrorMessage("Live API is currently unreachable. Showing cached tournament listings.");
     } finally {

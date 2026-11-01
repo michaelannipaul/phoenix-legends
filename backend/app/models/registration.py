@@ -113,6 +113,13 @@ class Registration(Base):
         index=True,
         doc="Razorpay Payment ID associated with this registration payment",
     )
+    is_deleted = Column(
+        Boolean,
+        default=False,
+        nullable=False,
+        index=True,
+        doc="Soft delete flag to preserve financial audit trails",
+    )
 
     # IPL-style Live Auction Fields
     auction_tier = Column(

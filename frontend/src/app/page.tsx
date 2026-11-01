@@ -36,7 +36,7 @@ export default function HomePage() {
       try {
         // Adjust .getAll() if your apiClient uses a different method name
         const data = await tournamentApi.getAll();
-        setTournaments(data);
+        setTournaments(data.filter((t) => !t.is_deleted));
       } catch (error) {
         console.error("Error fetching tournaments:", error);
       }
@@ -70,7 +70,7 @@ export default function HomePage() {
       try {
         const liveTournaments = await tournamentApi.getAll();
         if (mounted && liveTournaments && liveTournaments.length > 0) {
-          setTournaments(liveTournaments);
+          setTournaments(liveTournaments.filter((t) => !t.is_deleted));
         }
       } catch {
         // Backend not yet populated; preserve mock tournaments

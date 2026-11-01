@@ -71,6 +71,7 @@ class TournamentResponse(TournamentBase):
     """
     id: int
     status: TournamentStatus
+    is_deleted: bool = False
     created_at: datetime
     registered_players_count: int = Field(default=0, description="Total number of registered competitors")
 

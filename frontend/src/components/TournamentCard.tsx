@@ -27,6 +27,11 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
   const [isPaying, setIsPaying] = useState(false);
   const [paymentCompleted, setPaymentCompleted] = useState(false);
 
+  // Soft-deleted tournaments must remain completely hidden from public-facing views
+  if (tournament.is_deleted) {
+    return null;
+  }
+
   const isFC = tournament.game_type === "FC";
   const isFree = tournament.entry_fee === 0;
   const maxPlayers = tournament.max_players || 64;

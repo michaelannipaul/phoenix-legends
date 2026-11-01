@@ -7,6 +7,7 @@ import {
   getAllPlatformUsers,
   deleteTournamentAdmin,
   getBossRegistrations,
+  getBossTournaments,
   tournamentApi,
 } from '../lib/apiClient';
 import {
@@ -20,6 +21,7 @@ import {
   RotateCw,
   CheckCircle2,
   Layers,
+  Archive,
 } from 'lucide-react';
 import { Tournament } from '@/types';
 
@@ -38,6 +40,7 @@ interface BossRegistration {
   razorpay_order_id: string;
   razorpay_payment_id: string;
   is_confirmed: boolean;
+  is_deleted?: boolean;
   registration_date: string | null;
 }
 
@@ -77,10 +80,16 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
 
   const loadTournaments = async () => {
     try {
-      const data = await tournamentApi.getAll();
+      const data = await getBossTournaments();
       setTournaments(data);
     } catch (err) {
-      console.error("Failed to load tournaments", err);
+      console.warn("Failed to load boss tournaments, falling back to public endpoint:", err);
+      try {
+        const data = await tournamentApi.getAll();
+        setTournaments(data);
+      } catch (fallbackErr) {
+        console.error("Failed to load tournaments", fallbackErr);
+      }
     }
   };
 
@@ -107,7 +116,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
     }
   };
 
-  // Delete Tournament with Strict Modal Trigger
+  // Delete Tournament with Strict Modal Trigger (Soft Delete)
   const handleOpenDeleteTournamentModal = (t: Tournament) => {
     setTournamentToDelete(t);
     setConfirmInput('');
@@ -123,7 +132,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
     setIsDeletingTourney(true);
     try {
       const res = await deleteTournamentAdmin(tournamentToDelete.id);
-      setActionNotice(res.message || `Tournament '${tournamentToDelete.title}' and all registrations permanently deleted.`);
+      setActionNotice(res.message || `Tournament '${tournamentToDelete.title}' has been archived and hidden from public pages (audit records preserved).`);
       setTournamentToDelete(null);
       await Promise.all([loadTournaments(), loadRegistrations()]);
     } catch (err: any) {
@@ -255,19 +264,42 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
             {tournaments.map((t) => (
               <div
                 key={t.id}
-                className="p-5 rounded-xl border border-neutral-800 bg-neutral-900/70 flex flex-col justify-between"
+                className={`p-5 rounded-xl border flex flex-col justify-between transition-all ${
+                  t.is_deleted
+                    ? 'border-red-900/40 bg-neutral-950/80 opacity-85'
+                    : 'border-neutral-800 bg-neutral-900/70'
+                }`}
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#ff5500]/15 text-[#ff7722] border border-[#ff5500]/30">
-                      {t.game_type}
-                    </span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#ff5500]/15 text-[#ff7722] border border-[#ff5500]/30">
+                        {t.game_type}
+                      </span>
+                      {t.is_deleted ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-950 text-red-400 border border-red-500/50 flex items-center gap-1 shadow-[0_0_10px_rgba(239,68,68,0.2)]">
+                          <Archive className="h-3 w-3" />
+                          ARCHIVED
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-500/30">
+                          ACTIVE
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-neutral-800 text-neutral-400 font-mono">
                       ID #{t.id}
                     </span>
                   </div>
 
-                  <h4 className="mt-2 text-base font-bold text-white line-clamp-1">{t.title}</h4>
+                  <h4 className="mt-2 text-base font-bold text-white line-clamp-1">
+                    {t.title}
+                    {t.is_deleted && (
+                      <span className="ml-2 text-xs font-normal text-red-400 italic">
+                        (Soft Deleted)
+                      </span>
+                    )}
+                  </h4>
 
                   <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-neutral-800 text-[11px] text-neutral-400">
                     <div>
@@ -287,17 +319,24 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-neutral-800/80 flex items-center justify-between">
+                <div className="mt-5 pt-3 border-t border-neutral-800/80 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-neutral-500">
                     Status: <strong className="text-neutral-300">{t.status}</strong>
                   </span>
-                  <button
-                    onClick={() => handleOpenDeleteTournamentModal(t)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-600 text-red-300 hover:text-white border border-red-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Delete Tournament</span>
-                  </button>
+                  {t.is_deleted ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-950/40 text-red-400 border border-red-900/50 text-xs font-bold cursor-not-allowed">
+                      <Archive className="h-3 w-3" />
+                      Archived (Audit Preserved)
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => handleOpenDeleteTournamentModal(t)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-600 text-red-300 hover:text-white border border-red-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete Tournament</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -343,17 +382,24 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                          r.payment_status.toLowerCase() === 'paid' || r.payment_status.toLowerCase() === 'completed'
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40'
-                            : r.payment_status.toLowerCase() === 'free'
-                            ? 'bg-blue-950 text-blue-400 border border-blue-500/40'
-                            : 'bg-amber-950 text-amber-400 border border-amber-500/40'
-                        }`}
-                      >
-                        {r.payment_status}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                            r.payment_status.toLowerCase() === 'paid' || r.payment_status.toLowerCase() === 'completed'
+                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40'
+                              : r.payment_status.toLowerCase() === 'free'
+                              ? 'bg-blue-950 text-blue-400 border border-blue-500/40'
+                              : 'bg-amber-950 text-amber-400 border border-amber-500/40'
+                          }`}
+                        >
+                          {r.payment_status}
+                        </span>
+                        {r.is_deleted && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-600/50">
+                            Archived
+                          </span>
+                        )}
+                      </div>
                     </td>
                     {/* Razorpay Order ID */}
                     <td className="px-4 py-3 font-mono text-neutral-300">
@@ -396,18 +442,18 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
               </div>
               <div>
                 <h3 className="text-xl font-black uppercase tracking-tight text-white font-display">
-                  PERMANENT TOURNAMENT PURGE
+                  SOFT DELETE &amp; ARCHIVE TOURNAMENT
                 </h3>
-                <span className="text-xs text-red-400 font-semibold uppercase">Super Admin Database Override</span>
+                <span className="text-xs text-red-400 font-semibold uppercase">Financial Audit Trails Preserved</span>
               </div>
             </div>
 
             <div className="rounded-xl border border-red-800/40 bg-red-950/30 p-4 mb-5 text-xs text-neutral-300 space-y-2">
               <p>
-                You are about to permanently delete tournament: <strong className="text-white">'{tournamentToDelete.title}'</strong> (ID #{tournamentToDelete.id}).
+                You are archiving tournament: <strong className="text-white">'{tournamentToDelete.title}'</strong> (ID #{tournamentToDelete.id}).
               </p>
-              <p className="text-red-300 font-bold">
-                ⚠️ CASCADING EFFECT: This will irreversibly erase all participant registrations, team rosters, brackets, match fixtures, and historical scores connected to this tournament.
+              <p className="text-red-300 font-semibold">
+                🛡️ AUDIT PRESERVED: This tournament and associated registrations will be marked as archived (is_deleted = True) and hidden from public player pages. All financial audit trails, player registrations, and Razorpay Order/Payment IDs will remain securely stored in the database for compliance and accounting.
               </p>
             </div>
 
@@ -445,7 +491,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                 className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(239,68,68,0.5)] cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
-                <span>{isDeletingTourney ? 'Purging...' : 'Permanently Delete'}</span>
+                <span>{isDeletingTourney ? 'Archiving...' : 'Confirm Soft Delete'}</span>
               </button>
             </div>
           </div>
