@@ -122,13 +122,13 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
-                <a
-                  href={`mailto:${CONTACT_EMAIL}`}
+                <Link
+                  href="/contact"
                   className="inline-flex items-center gap-1.5 text-neutral-300 transition-colors hover:text-[#ff5500]"
                 >
                   <Mail className="h-3 w-3 text-[#ff5500]" />
                   <span>Contact Us</span>
-                </a>
+                </Link>
               </li>
             </ul>
           </div>
@@ -241,13 +241,13 @@ export const Footer: React.FC = () => {
               Platform Credits
             </Link>
             <span className="text-neutral-600">•</span>
-            <a
-              href={`mailto:${CONTACT_EMAIL}`}
+            <Link
+              href="/contact"
               className="text-neutral-400 hover:text-[#ff5500] text-xs sm:text-sm transition-colors font-medium inline-flex items-center gap-1"
             >
               <Mail className="h-3 w-3 text-[#ff5500]" />
               <span>Contact Us</span>
-            </a>
+            </Link>
           </div>
         </div>
       </div>
