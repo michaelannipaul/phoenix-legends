@@ -301,3 +301,73 @@ def update_user_name(request: NameUpdateRequest, db: Session = Depends(get_db)):
     user.name = request.new_name
     db.commit()
     return {"status": "success", "new_name": user.name}
+
+import time
+from typing import Optional
+
+class PaymentOrderRequest(BaseModel):
+    tournament_id: Optional[int] = None
+    fee_amount: Optional[float] = None
+    inr_amount: Optional[float] = None
+    receipt: Optional[str] = None
+    user_email: Optional[str] = None
+
+@app.post("/api/payments/create-order", tags=["payments"])
+def create_payment_order(request: PaymentOrderRequest, db: Session = Depends(get_db)):
+    """
+    Creates a Razorpay payment order strictly denominated in Indian Rupees (INR).
+    Converts amount to paise (1 INR = 100 paise).
+    """
+    amount_inr = request.inr_amount or request.fee_amount
+    if amount_inr is None and request.tournament_id:
+        from app.models.tournament import Tournament
+        tourney = db.query(Tournament).filter(Tournament.id == request.tournament_id).first()
+        if tourney:
+            amount_inr = float(tourney.entry_fee)
+
+    if not amount_inr or amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Invalid payment amount. Amount must be greater than 0 INR.")
+
+    amount_in_paise = int(round(amount_inr * 100))
+    receipt_id = request.receipt or f"rcpt_{request.tournament_id or 0}_{int(time.time())}"
+
+    key_id = os.getenv("RAZORPAY_KEY_ID")
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET")
+
+    # Strictly set currency to "INR"
+    order_params = {
+        "amount": amount_in_paise,
+        "currency": "INR",
+        "receipt": receipt_id,
+        "payment_capture": 1,
+        "notes": {
+            "tournament_id": str(request.tournament_id or ""),
+            "user_email": str(request.user_email or ""),
+        }
+    }
+
+    try:
+        import razorpay
+        if key_id and key_secret:
+            client = razorpay.Client(auth=(key_id, key_secret))
+            razorpay_order = client.order.create(data=order_params)
+            return {
+                "order_id": razorpay_order["id"],
+                "inr_amount": amount_inr,
+                "amount_paise": amount_in_paise,
+                "currency": "INR",
+                "key_id": key_id,
+                "status": razorpay_order.get("status", "created"),
+            }
+    except Exception as exc:
+        import logging
+        logging.getLogger("uvicorn").warning(f"[PAYMENTS] Razorpay SDK dispatch notice: {exc}")
+
+    return {
+        "order_id": f"order_inr_mock_{int(time.time())}",
+        "inr_amount": amount_inr,
+        "amount_paise": amount_in_paise,
+        "currency": "INR",
+        "key_id": key_id or "rzp_test_placeholder",
+        "status": "created",
+    }

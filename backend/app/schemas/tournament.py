@@ -34,8 +34,8 @@ class TournamentBase(BaseModel):
         ge=0.0,
         description="Default franchise purse balance in Crores (Cr)",
     )
-    entry_fee: int = Field(default=0, ge=0, description="Entry fee in integer currency units (0 for free tournament, >0 for paid)")
-    prize_pool: float = Field(default=0.0, ge=0.0, description="Total prize pool value")
+    entry_fee: int = Field(default=0, ge=0, description="Entry fee in INR (0 for free tournament, >0 for paid in INR)")
+    prize_pool: float = Field(default=0.0, ge=0.0, description="Total prize pool value in INR")
     start_date: datetime = Field(..., description="Scheduled start timestamp (UTC or ISO 8601)")
 
 

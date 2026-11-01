@@ -215,8 +215,8 @@ export default function HomePage() {
                 </div>
                 <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
                   {platformStats
-                    ? `$${Math.round(platformStats.total_prize_money).toLocaleString()}+`
-                    : "$25,000+"}
+                    ? `₹${Math.round(platformStats.total_prize_money).toLocaleString('en-IN')}+`
+                    : "₹25,000+"}
                 </div>
                 <div className="text-[11px] text-[#ff7722]">Instant Crypto/Bank Payouts</div>
               </div>
@@ -301,7 +301,7 @@ export default function HomePage() {
                 Swiss & Knockout Brackets
               </span>
               <span className="rounded bg-black/50 px-2.5 py-1 border border-white/5">
-                $1,000 - $10,000 Prize Pools
+                ₹1,000 - ₹10,000 Prize Pools
               </span>
             </div>
 

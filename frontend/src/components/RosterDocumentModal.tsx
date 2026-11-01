@@ -154,7 +154,7 @@ export const RosterDocumentModal: React.FC<RosterDocumentModalProps> = ({
       `Tournament:  ${doc.tournament.title} (${doc.tournament.game_type})`,
       `Format:      ${doc.tournament.format_type || "Knockout"}`,
       `Scheduled:   ${doc.tournament.start_date ? new Date(doc.tournament.start_date).toLocaleString() : "TBD"}`,
-      `Prize Pool:  $${doc.tournament.prize_pool}`,
+      `Prize Pool:  ₹${doc.tournament.prize_pool}`,
       `Total Enrolled: ${doc.stats.total_registered} Competitors`,
       "------------------------------------------------------------",
       "REGISTERED COMPETITOR ENTRIES:",
@@ -319,7 +319,7 @@ export const RosterDocumentModal: React.FC<RosterDocumentModalProps> = ({
                 <div className="space-y-0.5">
                   <p className="text-[10px] uppercase font-bold text-neutral-500 print:text-neutral-600">Prize Pool / Fee</p>
                   <p className="font-semibold text-emerald-400 print:text-black">
-                    ${doc.tournament.prize_pool} / {doc.tournament.entry_fee === 0 ? "FREE" : `$${doc.tournament.entry_fee}`}
+                    ₹{doc.tournament.prize_pool} / {doc.tournament.entry_fee === 0 ? "FREE" : `₹${doc.tournament.entry_fee}`}
                   </p>
                 </div>
 

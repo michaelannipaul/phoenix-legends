@@ -361,10 +361,10 @@ export const PlayerDashboard: React.FC = () => {
 
                     <div className="mt-3 flex items-center justify-between text-xs text-neutral-400 pt-2 border-t border-[#1e1e24]">
                       <span>
-                        Prize: <strong className="text-emerald-400 font-display">${t.prize_pool}</strong>
+                        Prize: <strong className="text-emerald-400 font-display">₹{t.prize_pool.toLocaleString('en-IN')}</strong>
                       </span>
                       <span>
-                        Entry: <strong className="text-white">{t.entry_fee === 0 ? "FREE" : `$${t.entry_fee}`}</strong>
+                        Entry: <strong className="text-white">{t.entry_fee === 0 ? "FREE" : `₹${t.entry_fee.toLocaleString('en-IN')}`}</strong>
                       </span>
                       <span>
                         Players: <strong className="text-[#ff5500]">{t.registered_players_count || 0}</strong>

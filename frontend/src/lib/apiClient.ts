@@ -708,3 +708,21 @@ export const getPlayerStats = async (email: string) => {
   if (!response.ok) throw new Error("Failed to fetch player stats");
   return response.json();
 };
+
+export const createRazorpayOrder = async (payload: {
+  tournament_id?: number;
+  inr_amount?: number;
+  fee_amount?: number;
+  receipt?: string;
+  user_email?: string;
+}) => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/payments/create-order`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error("Failed to create Razorpay order");
+  return response.json();
+};

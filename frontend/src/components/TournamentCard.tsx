@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tournament } from "@/types";
-import { Trophy, Calendar, Users, DollarSign, Flame, CheckCircle, ArrowRight, Gavel } from "lucide-react";
+import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel } from "lucide-react";
 import LoadingSpinner from "@/components/LoadingSpinner";
 
 interface TournamentCardProps {
@@ -133,13 +133,13 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
               Prize Pool
             </div>
             <div className="mt-0.5 text-base font-extrabold text-[#ffaa00] font-display">
-              ${tournament.prize_pool.toLocaleString()}
+              ₹{tournament.prize_pool.toLocaleString('en-IN')}
             </div>
           </div>
 
           <div>
             <div className="flex items-center gap-1 text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-              <DollarSign className="h-3 w-3 text-neutral-400" />
+              <IndianRupee className="h-3 w-3 text-neutral-400" />
               Entry Fee
             </div>
             <div className="mt-0.5 text-base font-extrabold font-display">
@@ -148,7 +148,7 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
                   FREE ENTRY
                 </span>
               ) : (
-                <span className="text-white">${tournament.entry_fee} USD</span>
+                <span className="text-white">₹{tournament.entry_fee.toLocaleString('en-IN')}</span>
               )}
             </div>
           </div>

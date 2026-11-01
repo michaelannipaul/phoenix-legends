@@ -25,6 +25,7 @@ import {
   Trophy,
   Gamepad2,
   Calendar,
+  IndianRupee,
   DollarSign,
   Users,
   RotateCw,
@@ -960,7 +961,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
-                    Entry Fee ($)
+                    Entry Fee (₹)
                   </label>
                   <input
                     id="admin-tourney-entry-fee"
@@ -975,7 +976,7 @@ export const AdminDashboard: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
-                    Prize Pool ($)
+                    Prize Pool (₹)
                   </label>
                   <input
                     id="admin-tourney-prize-pool"
@@ -1068,11 +1069,11 @@ export const AdminDashboard: React.FC = () => {
                     <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] pt-3 border-t border-[#1e1e24] text-neutral-400">
                       <div>
                         <span className="block text-neutral-500">Prize Pool</span>
-                        <span className="font-bold text-emerald-400">${t.prize_pool}</span>
+                        <span className="font-bold text-emerald-400">₹{t.prize_pool.toLocaleString('en-IN')}</span>
                       </div>
                       <div>
                         <span className="block text-neutral-500">Entry Fee</span>
-                        <span className="font-bold text-white">{t.entry_fee === 0 ? "FREE" : `$${t.entry_fee}`}</span>
+                        <span className="font-bold text-white">{t.entry_fee === 0 ? "FREE" : `₹${t.entry_fee.toLocaleString('en-IN')}`}</span>
                       </div>
                       <div>
                         <span className="block text-neutral-500">Players</span>
@@ -1906,7 +1907,7 @@ export const AdminDashboard: React.FC = () => {
                     Prize Money Paid
                   </div>
                   <div className="mt-1 text-2xl font-black text-white sm:text-3xl font-display">
-                    ${Number(prizeMoneyInput || 0).toLocaleString()}+
+                    ₹{Number(prizeMoneyInput || 0).toLocaleString('en-IN')}+
                   </div>
                   <div className="text-[11px] text-[#ff7722] mt-0.5">Instant Crypto/Bank Payouts</div>
                 </div>
@@ -1970,11 +1971,11 @@ export const AdminDashboard: React.FC = () => {
                     htmlFor="stat-total-prize-money"
                     className="block text-xs font-bold font-display text-neutral-300 uppercase tracking-wider"
                   >
-                    Total Prize Money ($ USD)
+                    Total Prize Money (₹ INR)
                   </label>
                   <div className="relative">
                     <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#ffaa00]">
-                      <DollarSign className="h-4 w-4" />
+                      <IndianRupee className="h-4 w-4" />
                     </div>
                     <input
                       id="stat-total-prize-money"
@@ -1990,7 +1991,7 @@ export const AdminDashboard: React.FC = () => {
                     />
                   </div>
                   <p className="text-[11px] text-neutral-400">
-                    Current Live: <span className="text-white font-semibold">${Number(stats?.total_prize_money || 0).toLocaleString()}</span>
+                    Current Live: <span className="text-white font-semibold">₹{Number(stats?.total_prize_money || 0).toLocaleString('en-IN')}</span>
                   </p>
                   {/* Preset quick adjustments */}
                   <div className="flex flex-wrap gap-1.5 pt-1">
@@ -2001,7 +2002,7 @@ export const AdminDashboard: React.FC = () => {
                         onClick={() => setPrizeMoneyInput((prev) => (Number(prev) || 0) + inc)}
                         className="px-2 py-1 rounded-md bg-[#1a1a24] hover:bg-[#222232] text-neutral-300 text-[10px] font-semibold border border-[#2b2b3a] transition-colors"
                       >
-                        +${inc.toLocaleString()}
+                        +₹{inc.toLocaleString('en-IN')}
                       </button>
                     ))}
                   </div>

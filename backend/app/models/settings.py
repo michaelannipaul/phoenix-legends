@@ -18,7 +18,7 @@ class PlatformSettings(Base):
         Float,
         default=25000.0,
         nullable=False,
-        doc="Total cumulative prize money paid in USD",
+        doc="Total cumulative prize money paid in INR",
     )
     active_competitors = Column(
         Integer,

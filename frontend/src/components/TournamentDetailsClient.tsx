@@ -390,12 +390,12 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
             <div className="flex items-center gap-4 bg-[#0c0c0e] p-4 rounded-xl border border-[#222228]">
               <div>
                 <p className="text-[10px] uppercase font-bold text-neutral-500 tracking-wider">Prize Pool</p>
-                <p className="text-2xl font-black font-display text-emerald-400">${tournament.prize_pool}</p>
+                <p className="text-2xl font-black font-display text-emerald-400">₹{tournament.prize_pool.toLocaleString('en-IN')}</p>
               </div>
               <div className="border-l border-[#222228] pl-4">
                 <p className="text-[10px] uppercase font-bold text-neutral-500 tracking-wider">Entry Fee</p>
                 <p className="text-2xl font-black font-display text-white">
-                  {tournament.entry_fee === 0 ? "FREE" : `$${tournament.entry_fee}`}
+                  {tournament.entry_fee === 0 ? "FREE" : `₹${tournament.entry_fee.toLocaleString('en-IN')}`}
                 </p>
               </div>
             </div>

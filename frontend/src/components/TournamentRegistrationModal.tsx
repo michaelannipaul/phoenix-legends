@@ -235,7 +235,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
                   {tournament.format_type || "Knockout"}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-[10px] font-bold text-emerald-400 font-display">
-                  {tournament.entry_fee === 0 ? "FREE ENTRY" : `$${tournament.entry_fee} ENTRY`}
+                  {tournament.entry_fee === 0 ? "FREE ENTRY" : `₹${tournament.entry_fee} ENTRY`}
                 </span>
                 {tournament.requires_squad_registration && (
                   <span className="px-2 py-0.5 rounded-full bg-orange-950/40 border border-orange-500/40 text-[10px] font-bold text-orange-400 font-display">
@@ -275,7 +275,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
             <span>•</span>
             <span className="flex items-center gap-1.5">
               <Trophy className="w-3.5 h-3.5 text-emerald-400" />
-              Prize: ${tournament.prize_pool}
+              Prize: ₹{tournament.prize_pool.toLocaleString('en-IN')}
             </span>
           </div>
         </div>

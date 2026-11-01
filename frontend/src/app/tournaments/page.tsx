@@ -207,10 +207,10 @@ export default function TournamentsPage() {
                 Total Cash Pool
               </div>
               <div className="text-2xl font-black text-[#ffaa00] font-display">
-                $
+                ₹
                 {tournaments
                   .reduce((acc, curr) => acc + curr.prize_pool, 0)
-                  .toLocaleString()}
+                  .toLocaleString('en-IN')}
               </div>
             </div>
           </div>

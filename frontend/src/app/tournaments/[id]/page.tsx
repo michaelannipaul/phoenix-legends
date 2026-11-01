@@ -116,7 +116,7 @@ export async function generateMetadata({
 
     return {
       title: `${tournament.title} (${tournament.game_type || "Esports"}) — Phoenix Legends`,
-      description: `Spectator live points table, group stage draws, and match fixtures for ${tournament.title}. Prize pool: $${tournament.prize_pool || 0}.`,
+      description: `Spectator live points table, group stage draws, and match fixtures for ${tournament.title}. Prize pool: ₹${tournament.prize_pool || 0}.`,
     };
   } catch {
     return {
