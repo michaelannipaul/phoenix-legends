@@ -727,6 +727,40 @@ export const createRazorpayOrder = async (payload: {
   return response.json();
 };
 
+export const deleteTournamentAdmin = async (tournamentId: number) => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'boss-email': 'aniruddhap626@gmail.com',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}`, {
+    method: 'DELETE',
+    headers,
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || "Failed to delete tournament");
+  }
+  return response.json();
+};
+
+export const getBossRegistrations = async () => {
+  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/registrations`, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'boss-email': 'aniruddhap626@gmail.com',
+    },
+  });
+  if (!response.ok) throw new Error("Failed to fetch registrations");
+  return response.json();
+};
+
 export const verifyRazorpayPayment = async (payload: {
   razorpay_order_id: string;
   razorpay_payment_id: string;

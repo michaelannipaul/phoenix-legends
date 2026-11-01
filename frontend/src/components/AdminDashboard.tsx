@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage } from "@/lib/apiClient";
+import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin } from "@/lib/apiClient";
 import {
   Tournament,
   GameType,
@@ -89,6 +89,11 @@ export const AdminDashboard: React.FC = () => {
   const [isDocModalOpen, setIsDocModalOpen] = useState<boolean>(false);
   const [selectedDocTournamentId, setSelectedDocTournamentId] = useState<number | null>(null);
   const [dismissingUserId, setDismissingUserId] = useState<number | null>(null);
+
+  // Super Admin Delete Tournament State
+  const [tournamentToDelete, setTournamentToDelete] = useState<Tournament | null>(null);
+  const [confirmDeleteInput, setConfirmDeleteInput] = useState<string>("");
+  const [isDeletingTourney, setIsDeletingTourney] = useState<boolean>(false);
 
 
   // Loading states
@@ -294,6 +299,27 @@ export const AdminDashboard: React.FC = () => {
       setErrorMsg(formatErrorMessage(err, "Failed to dismiss competitor registration."));
     } finally {
       setDismissingUserId(null);
+    }
+  };
+
+  // Super Admin: Delete Tournament
+  const handleConfirmDeleteTournament = async () => {
+    if (!tournamentToDelete) return;
+    if (confirmDeleteInput.trim().toUpperCase() !== 'DELETE' && confirmDeleteInput.trim() !== tournamentToDelete.title) {
+      alert("Confirmation keyword mismatch. Please type DELETE or the exact tournament title to confirm.");
+      return;
+    }
+
+    setIsDeletingTourney(true);
+    try {
+      const res = await deleteTournamentAdmin(tournamentToDelete.id);
+      setSuccessMsg(res.message || `Tournament '${tournamentToDelete.title}' and associated registrations deleted.`);
+      setTournamentToDelete(null);
+      await fetchTournaments();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to delete tournament.");
+    } finally {
+      setIsDeletingTourney(false);
     }
   };
 
@@ -1134,6 +1160,21 @@ export const AdminDashboard: React.FC = () => {
                         >
                           Manage Draws →
                         </button>
+                        {user?.email === "aniruddhap626@gmail.com" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTournamentToDelete(t);
+                              setConfirmDeleteInput("");
+                            }}
+                            className="px-2 py-0.5 rounded bg-red-950/60 hover:bg-red-600 border border-red-800/60 text-red-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                            title="Super Admin: Permanently Delete Tournament"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1715,6 +1756,7 @@ export const AdminDashboard: React.FC = () => {
                       <th className="px-4 py-3">WhatsApp / Contact</th>
                       <th className="px-4 py-3">Tournament</th>
                       <th className="px-4 py-3 text-center">Readiness</th>
+                      <th className="px-4 py-3">Razorpay IDs</th>
                       <th className="px-4 py-3">Enrolled At</th>
                       <th className="px-4 py-3 text-center">Actions</th>
                     </tr>
@@ -1785,6 +1827,24 @@ export const AdminDashboard: React.FC = () => {
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-950/60 text-amber-400 border border-amber-500/40">
                                 <AlertCircle className="w-3 h-3" />
                                 <span>PENDING</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Razorpay Transaction IDs */}
+                          <td className="px-4 py-3">
+                            {r.razorpay_payment_id || r.razorpay_order_id ? (
+                              <div className="space-y-0.5">
+                                <div className="font-mono text-[10px] text-emerald-400 font-bold truncate max-w-[150px]" title={`Payment ID: ${r.razorpay_payment_id || "N/A"}`}>
+                                  Pay: {r.razorpay_payment_id || "—"}
+                                </div>
+                                <div className="font-mono text-[10px] text-neutral-400 truncate max-w-[150px]" title={`Order ID: ${r.razorpay_order_id || "N/A"}`}>
+                                  Ord: {r.razorpay_order_id || "—"}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="font-mono text-[10px] text-neutral-500">
+                                {r.payment_status === "free" ? "FREE ENTRY" : "—"}
                               </span>
                             )}
                           </td>
@@ -2428,6 +2488,72 @@ export const AdminDashboard: React.FC = () => {
           onClose={() => setSelectedAuctionTourney(null)}
           onSuccess={() => fetchTournaments()}
         />
+      )}
+
+      {/* Strict Red Confirmation Modal for Tournament Deletion (Super Admin) */}
+      {tournamentToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-lg rounded-2xl border-2 border-red-600 bg-[#0d090a] p-6 sm:p-8 shadow-[0_0_50px_rgba(239,68,68,0.4)]">
+            <div className="flex items-center gap-3 text-red-500 mb-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-950 border border-red-500/40">
+                <AlertCircle className="h-7 w-7 text-red-500" />
+              </div>
+              <div>
+                <h3 className="text-xl font-black uppercase tracking-tight text-white font-display">
+                  DELETE TOURNAMENT
+                </h3>
+                <span className="text-xs text-red-400 font-semibold uppercase">Permanent Super Admin Action</span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-red-800/40 bg-red-950/30 p-4 mb-5 text-xs text-neutral-300 space-y-2">
+              <p>
+                You are about to permanently delete tournament: <strong className="text-white">'{tournamentToDelete.title}'</strong> (ID #{tournamentToDelete.id}).
+              </p>
+              <p className="text-red-300 font-bold">
+                ⚠️ CASCADE WARNING: Deleting this tournament will permanently purge all enrolled competitor registrations, match brackets, and fixtures from the database.
+              </p>
+            </div>
+
+            <div className="mb-5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-neutral-300 mb-2">
+                Type <span className="text-red-400 font-mono">DELETE</span> to confirm:
+              </label>
+              <input
+                type="text"
+                value={confirmDeleteInput}
+                onChange={(e) => setConfirmDeleteInput(e.target.value)}
+                placeholder="Type DELETE to confirm"
+                className="w-full rounded-lg border border-red-800/60 bg-neutral-900 px-4 py-2.5 text-sm text-white focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500 font-mono"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setTournamentToDelete(null)}
+                disabled={isDeletingTourney}
+                className="px-4 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={handleConfirmDeleteTournament}
+                disabled={
+                  isDeletingTourney ||
+                  (confirmDeleteInput.trim().toUpperCase() !== 'DELETE' &&
+                    confirmDeleteInput.trim() !== tournamentToDelete.title)
+                }
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold uppercase tracking-wider transition-all shadow-[0_0_20px_rgba(239,68,68,0.5)] cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{isDeletingTourney ? 'Deleting...' : 'Delete Tournament'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

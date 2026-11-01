@@ -248,6 +248,83 @@ def get_user_stats(
         "win_rate": round((match_wins / matches_played * 100), 1) if matches_played > 0 else 0,
     }
 
+
+@app.delete("/api/tournaments/{tournament_id}", tags=["tournaments", "boss-admin"])
+@app.delete("/api/v1/tournaments/{tournament_id}", tags=["tournaments", "boss-admin"])
+def delete_tournament_admin(
+    tournament_id: int,
+    boss_email: Optional[str] = Header(None, description="Super admin authorization header"),
+    db: Session = Depends(get_db),
+):
+    """
+    Secure Super Admin Tournament Deletion Endpoint.
+    Strictly restricted to super admin (aniruddhap626@gmail.com).
+    Cascades deletion to dependent registrations, fixtures, squads, and announcements.
+    """
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(
+            status_code=403,
+            detail="Access Denied: Super Admin authorization required.",
+        )
+
+    from app.models.tournament import Tournament
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tournament with ID {tournament_id} not found.",
+        )
+
+    tournament_title = tournament.title
+    reg_count = len(tournament.registrations) if tournament.registrations else 0
+
+    # Delete tournament; cascade deletes registrations, fixtures, squads, announcements
+    db.delete(tournament)
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": f"Tournament '{tournament_title}' (ID {tournament_id}) and {reg_count} associated registration(s) deleted successfully.",
+        "tournament_id": tournament_id,
+        "registrations_deleted": reg_count,
+    }
+
+
+@app.get("/api/admin/registrations", tags=["boss-admin"])
+def get_all_registrations_admin(
+    boss_email: Optional[str] = Header(None),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns full registration dossier for Super Admin including Razorpay transaction tracking IDs.
+    """
+    if boss_email != "aniruddhap626@gmail.com":
+        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+
+    regs = db.query(Registration).all()
+    results = []
+    for r in regs:
+        u = r.user
+        t = r.tournament
+        results.append({
+            "id": r.id,
+            "user_id": r.user_id,
+            "tournament_id": r.tournament_id,
+            "tournament_title": t.title if t else f"Tournament #{r.tournament_id}",
+            "game_type": t.game_type if t else "N/A",
+            "player_name": r.player_name or (u.name if u else "Player"),
+            "email": u.email if u else "N/A",
+            "phone": r.contact_number or (u.whatsapp_number if u else "—"),
+            "game_id": r.game_id or (u.game_id if u else "—"),
+            "game_name": r.game_name or (u.username if u else "—"),
+            "payment_status": getattr(r.payment_status, "value", str(r.payment_status)),
+            "razorpay_order_id": r.razorpay_order_id or "—",
+            "razorpay_payment_id": r.razorpay_payment_id or "—",
+            "is_confirmed": r.is_confirmed,
+            "registration_date": r.registration_date.isoformat() if r.registration_date else None,
+        })
+    return results
+
 # -----------------------------------------------------------------------------
 # Router Registration
 # -----------------------------------------------------------------------------
@@ -433,6 +510,8 @@ def verify_payment(request: VerifyPaymentRequest, db: Session = Depends(get_db))
     if registration:
         registration.payment_status = PaymentStatus.COMPLETED
         registration.is_confirmed = True
+        registration.razorpay_order_id = request.razorpay_order_id
+        registration.razorpay_payment_id = request.razorpay_payment_id
     else:
         registration = Registration(
             user_id=user.id,
@@ -444,6 +523,8 @@ def verify_payment(request: VerifyPaymentRequest, db: Session = Depends(get_db))
             contact_number=user.whatsapp_number or "",
             is_confirmed=True,
             ovr_rating=75,
+            razorpay_order_id=request.razorpay_order_id,
+            razorpay_payment_id=request.razorpay_payment_id,
         )
         db.add(registration)
 
@@ -589,6 +670,8 @@ async def razorpay_webhook(
                 contact_number=user.whatsapp_number or "",
                 is_confirmed=True,
                 ovr_rating=75,
+                razorpay_order_id=order_id,
+                razorpay_payment_id=payment_entity.get("id"),
             )
             db.add(registration)
             db.commit()
@@ -612,6 +695,11 @@ async def razorpay_webhook(
     # 6. Idempotency Check: Do not update if already PAID or COMPLETED
     current_status = getattr(registration.payment_status, "value", str(registration.payment_status)).upper()
     if current_status in ("PAID", "COMPLETED"):
+        if order_id and not registration.razorpay_order_id:
+            registration.razorpay_order_id = order_id
+        if payment_entity.get("id") and not registration.razorpay_payment_id:
+            registration.razorpay_payment_id = payment_entity.get("id")
+        db.commit()
         return {
             "status": "success",
             "message": "Idempotent event: Registration status is already PAID.",
@@ -623,6 +711,10 @@ async def razorpay_webhook(
     # 7. Update status to 'PAID'
     registration.payment_status = PaymentStatus.PAID
     registration.is_confirmed = True
+    if order_id:
+        registration.razorpay_order_id = order_id
+    if payment_entity.get("id"):
+        registration.razorpay_payment_id = payment_entity.get("id")
     db.commit()
     db.refresh(registration)
 

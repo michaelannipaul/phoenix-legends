@@ -60,6 +60,8 @@ export interface Registration {
   sold_price?: number | null;
   auction_status?: AuctionStatus;
   ovr_rating?: number;
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
   display_player_name?: string | null;
   display_game_id?: string | null;
   display_game_name?: string | null;
@@ -117,6 +119,8 @@ export interface AuctionPlayer {
   sold_price?: number | null;
   auction_status: AuctionStatus;
   ovr_rating?: number;
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
 }
 
 export interface AuctionRoomState {
@@ -411,6 +415,8 @@ export interface TournamentOneClickRegisterPayload {
   squad_players?: string[];
   squad_name?: string;
   ovr_rating?: number;
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
 }
 
 export interface TournamentRegistrationPayload {
@@ -434,6 +440,8 @@ export interface RosterCompetitor {
   contact_number?: string | null;
   is_confirmed: boolean;
   ovr_rating?: number;
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
   payment_status: PaymentStatus;
   registration_date: string;
   account_username?: string | null;

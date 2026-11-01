@@ -40,6 +40,8 @@ class RegistrationResponse(BaseModel):
     ovr_rating: Optional[int] = 75
     contact_number: Optional[str] = None
     is_confirmed: Optional[bool] = True
+    razorpay_order_id: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
 
     # Embedded relationships for rich client-side rendering
     user: Optional[UserSummary] = None

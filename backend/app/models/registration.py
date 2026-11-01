@@ -98,6 +98,22 @@ class Registration(Base):
         doc="Player in-game Overall Rating (OVR)",
     )
 
+    # Razorpay Transaction Tracking (Unique strings for payment ledger verification)
+    razorpay_order_id = Column(
+        String(100),
+        nullable=True,
+        unique=True,
+        index=True,
+        doc="Razorpay Order ID associated with this registration payment",
+    )
+    razorpay_payment_id = Column(
+        String(100),
+        nullable=True,
+        unique=True,
+        index=True,
+        doc="Razorpay Payment ID associated with this registration payment",
+    )
+
     # IPL-style Live Auction Fields
     auction_tier = Column(
         Enum(AuctionTier, values_callable=lambda obj: [e.value for e in obj]),
