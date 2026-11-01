@@ -221,6 +221,13 @@ export const Footer: React.FC = () => {
             </Link>
             <span className="text-neutral-600">•</span>
             <Link
+              href="/refund-policy"
+              className="text-gray-500 hover:text-gray-300 text-xs sm:text-sm transition-colors"
+            >
+              Refund &amp; Cancellation Policy
+            </Link>
+            <span className="text-neutral-600">•</span>
+            <Link
               href="/rules"
               className="text-gray-500 hover:text-gray-300 text-xs sm:text-sm transition-colors"
             >

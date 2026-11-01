@@ -68,7 +68,31 @@ class ConnectionManager:
             self.user_connections[user_id].discard(websocket)
             if not self.user_connections[user_id]:
                 del self.user_connections[user_id]
+        # Safeguard: ensure socket is removed across all user mappings
+        for uid, sockets in list(self.user_connections.items()):
+            sockets.discard(websocket)
+            if not sockets:
+                del self.user_connections[uid]
         logger.info(f"WebSocket client disconnected: user_id={user_id}. Total active: {len(self.all_connections)}")
+
+    async def broadcast_presence(self):
+        """
+        Broadcasts current live online presence count without polluting chat message history.
+        """
+        payload = {"type": "presence", "online_count": self.active_count}
+        dead_connections = []
+        for connection in list(self.all_connections):
+            try:
+                await connection.send_json(payload)
+            except Exception:
+                dead_connections.append(connection)
+
+        for dead_conn in dead_connections:
+            self.all_connections.discard(dead_conn)
+            for uid, sockets in list(self.user_connections.items()):
+                sockets.discard(dead_conn)
+                if not sockets:
+                    del self.user_connections[uid]
 
     async def broadcast(self, message: Dict[str, Any]):
         """
@@ -199,6 +223,8 @@ async def chat_websocket_endpoint(
 
     # 4. Accept connection only after successful verification
     await manager.connect(websocket, str(token_uid))
+    # Broadcast updated presence immediately to all online clients
+    await manager.broadcast_presence()
 
     # Send initial history to the newly connected client
     try:
@@ -260,6 +286,16 @@ async def chat_websocket_endpoint(
             try:
                 parsed = json.loads(raw_data)
                 if isinstance(parsed, dict):
+                    # Graceful unsubscribe / presence removal
+                    if parsed.get("type") in ("leave", "unsubscribe", "presence_leave"):
+                        logger.info(f"Client requested graceful presence unregister: user_id={user_id}")
+                        manager.disconnect(websocket, str(token_uid))
+                        try:
+                            await websocket.close(code=1000, reason="Client unsubscribed")
+                        except Exception:
+                            pass
+                        break
+
                     msg_text = parsed.get("message") or parsed.get("text") or ""
                     # Allow non-elevated players to use their display name, but NEVER upgrade role
                     if parsed.get("username") and profile["role"] == "player":
@@ -294,10 +330,13 @@ async def chat_websocket_endpoint(
             await manager.broadcast(chat_payload)
 
     except WebSocketDisconnect:
-        manager.disconnect(websocket, user_id)
+        manager.disconnect(websocket, str(token_uid))
     except Exception as e:
         logger.warning(f"WebSocket connection error for user_id={user_id}: {e}")
-        manager.disconnect(websocket, user_id)
+        manager.disconnect(websocket, str(token_uid))
+    finally:
+        manager.disconnect(websocket, str(token_uid))
+        await manager.broadcast_presence()
 
 
 @router.get("/messages", summary="Fetch recent chat messages")

@@ -49,6 +49,13 @@ export const ArenaChat: React.FC = () => {
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Keep references to UI toggles to prevent unnecessary WebSocket teardowns and re-subscriptions
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
   // AI Guide Chat States
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([
     {
@@ -106,14 +113,63 @@ export const ArenaChat: React.FC = () => {
     }
   }, []);
 
-  // Connect to live WebSocket (UNTOUCHED & PRESERVED)
+  // Connect to live WebSocket and manage real-time presence channel subscription
   useEffect(() => {
     let isMounted = true;
 
-    const connectWebSocket = () => {
-      if (socketRef.current) {
-        socketRef.current.close();
+    // Explicit cleanup helper to unsubscribe from channel and untrack presence
+    const cleanupSubscription = () => {
+      // 1. Cancel pending reconnection timers
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
       }
+
+      // 2. Unsubscribe and untrack presence from channel
+      if (socketRef.current) {
+        const ws = socketRef.current;
+        // Unbind event handlers so closing doesn't trigger spurious reconnects or errors
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            // Send explicit unsubscribe and presence leave notification to the channel
+            ws.send(
+              JSON.stringify({
+                type: "presence_leave",
+                action: "unsubscribe",
+                channel: "phoenix-arena-global",
+                user_id: activeUserId,
+              })
+            );
+          } catch {
+            // Ignore if send fails during window tear-down
+          }
+          ws.close(1000, "Component unmounted / unsubscribed");
+        } else if (ws.readyState === WebSocket.CONNECTING) {
+          ws.close(1000, "Component unmounted before connection opened");
+        }
+
+        socketRef.current = null;
+      }
+    };
+
+    // Close channel connection and notify backend immediately when page reloads or tab closes
+    const handleBeforeUnload = () => {
+      cleanupSubscription();
+    };
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", handleBeforeUnload);
+      window.addEventListener("pagehide", handleBeforeUnload);
+    }
+
+    const connectWebSocket = () => {
+      // Clean up any stale or lingering connection first
+      cleanupSubscription();
 
       if (!token) {
         setConnectionStatus("disconnected");
@@ -122,8 +178,6 @@ export const ArenaChat: React.FC = () => {
 
       setConnectionStatus("connecting");
 
-      const hostname =
-        typeof window !== "undefined" ? window.location.hostname : "localhost";
       const wsProtocol =
         typeof window !== "undefined" && window.location.protocol === "https:"
           ? "wss:"
@@ -135,8 +189,24 @@ export const ArenaChat: React.FC = () => {
         socketRef.current = ws;
 
         ws.onopen = () => {
-          if (!isMounted) return;
+          if (!isMounted) {
+            ws.close(1000, "Unmounted after connect");
+            return;
+          }
           setConnectionStatus("connected");
+          // Track presence on the channel
+          try {
+            ws.send(
+              JSON.stringify({
+                type: "presence_join",
+                action: "subscribe",
+                channel: "phoenix-arena-global",
+                user_id: activeUserId,
+              })
+            );
+          } catch {
+            // Silent catch
+          }
         };
 
         ws.onmessage = (event) => {
@@ -152,6 +222,10 @@ export const ArenaChat: React.FC = () => {
                 setOnlineCount(data.online_count);
               }
               setTimeout(() => scrollToBottom(false), 100);
+            } else if (data.type === "presence" || typeof data.online_count === "number") {
+              if (typeof data.online_count === "number") {
+                setOnlineCount(data.online_count);
+              }
             } else if (data.type === "message" || data.message) {
               const newMsg: ChatMessage = {
                 id: data.id || Math.random().toString(36).substring(7),
@@ -169,11 +243,11 @@ export const ArenaChat: React.FC = () => {
               });
 
               // Increment unread count if chat is closed or viewing AI guide
-              if (!isOpen || activeTab === "ai") {
+              if (!isOpenRef.current || activeTabRef.current === "ai") {
                 setUnreadLiveCount((c) => c + 1);
               }
 
-              if (activeTab === "arena") {
+              if (activeTabRef.current === "arena") {
                 setTimeout(() => scrollToBottom(true), 50);
               }
             }
@@ -185,7 +259,8 @@ export const ArenaChat: React.FC = () => {
         ws.onclose = (event: WebSocketEventMap["close"]) => {
           if (!isMounted) return;
           setConnectionStatus("disconnected");
-          if (event.code === 1008 || !token) {
+          // Don't auto-reconnect if client initiated clean closure (1000) or unauthorized (1008)
+          if (event.code === 1008 || event.code === 1000 || !token) {
             return;
           }
           reconnectTimeoutRef.current = setTimeout(() => {
@@ -209,16 +284,16 @@ export const ArenaChat: React.FC = () => {
 
     connectWebSocket();
 
+    // Explicit cleanup function on unmount / reload to unsubscribe and untrack presence
     return () => {
       isMounted = false;
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", handleBeforeUnload);
+        window.removeEventListener("pagehide", handleBeforeUnload);
       }
-      if (socketRef.current) {
-        socketRef.current.close();
-      }
+      cleanupSubscription();
     };
-  }, [activeUserId, token, isOpen, activeTab, scrollToBottom]);
+  }, [activeUserId, token, scrollToBottom]);
 
   // Handle switching tabs
   const handleSelectTab = (tab: "arena" | "ai") => {

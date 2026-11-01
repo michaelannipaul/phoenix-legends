@@ -21,6 +21,7 @@ class PaymentStatus(str, enum.Enum):
     FREE = "free"
     PENDING = "pending"
     COMPLETED = "completed"
+    PAID = "paid"
     FAILED = "failed"
 
 
