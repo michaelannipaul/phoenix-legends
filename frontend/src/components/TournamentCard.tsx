@@ -27,8 +27,10 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
   const [isPaying, setIsPaying] = useState(false);
   const [paymentCompleted, setPaymentCompleted] = useState(false);
 
-  // Soft-deleted tournaments must remain completely hidden from public-facing views
-  if (tournament.is_deleted) {
+  const currentStatus = (tournament.status || "UPCOMING").toUpperCase();
+
+  // Database-driven visibility: automatically hide ARCHIVED, DRAFT, and soft-deleted tournaments
+  if (tournament.is_deleted || currentStatus === "ARCHIVED" || currentStatus === "DRAFT") {
     return null;
   }
 
@@ -204,19 +206,19 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
                 AUCTION
               </span>
             )}
-            {tournament.status === "upcoming" && (
+            {currentStatus === "UPCOMING" && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-950/60 px-2.5 py-0.5 text-xs font-semibold text-emerald-400 border border-emerald-500/30">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 UPCOMING
               </span>
             )}
-            {tournament.status === "ongoing" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-950/60 px-2.5 py-0.5 text-xs font-semibold text-red-400 border border-red-500/30">
+            {currentStatus === "ONGOING" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-red-950/60 px-2.5 py-0.5 text-xs font-semibold text-red-400 border border-red-500/30 shadow-[0_0_10px_rgba(239,68,68,0.3)]">
                 <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-ping" />
                 LIVE NOW
               </span>
             )}
-            {tournament.status === "completed" && (
+            {currentStatus === "COMPLETED" && (
               <span className="rounded-full bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-neutral-400">
                 FINISHED
               </span>
@@ -311,7 +313,7 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
             <CheckCircle className="h-4 w-4" />
             <span>Enrolled in Tournament</span>
           </div>
-        ) : tournament.status === "upcoming" ? (
+        ) : currentStatus === "UPCOMING" ? (
           !isFree ? (
             <button
               onClick={handleRazorpayPayment}
@@ -326,7 +328,7 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
               ) : (
                 <>
                   <CreditCard className="h-4 w-4 text-emerald-200" />
-                  <span>Pay ₹{tournament.entry_fee.toLocaleString('en-IN')} &amp; Register</span>
+                  <span>Register Now (₹{tournament.entry_fee.toLocaleString('en-IN')})</span>
                 </>
               )}
             </button>
@@ -348,26 +350,30 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
                 </span>
               ) : (
                 <>
-                  <span>Register Free</span>
+                  <span>Register Now</span>
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>
           )
-        ) : tournament.status === "ongoing" ? (
+        ) : currentStatus === "ONGOING" ? (
           <Link
             href={`/tournaments/${tournament.id}`}
             onClick={(e) => e.stopPropagation()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 py-2.5 text-sm font-bold text-red-400 hover:bg-red-500/20"
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/60 bg-red-600/20 hover:bg-red-600 py-2.5 text-sm font-bold text-red-300 hover:text-white transition-all shadow-md shadow-red-950/40"
           >
-            <span>Live Brackets</span>
+            <span className="relative flex h-2.5 w-2.5 mr-1">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+            </span>
+            <span>Watch Live</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         ) : (
           <Link
             href={`/tournaments/${tournament.id}`}
             onClick={(e) => e.stopPropagation()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 py-2.5 text-sm font-medium text-neutral-300 hover:bg-neutral-700"
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 py-2.5 text-sm font-medium text-neutral-300 hover:bg-neutral-700 hover:text-white transition-colors"
           >
             <span>View Results</span>
           </Link>

@@ -32,11 +32,17 @@ export default function HomePage() {
   const [regSuccessMessage, setRegSuccessMessage] = useState<string | null>(null);
   const [platformStats, setPlatformStats] = useState<PlatformStats | null>(null);
   useEffect(() => {
+    const isPublic = (t: Tournament) => {
+      if (t.is_deleted) return false;
+      const s = (t.status || "").toUpperCase();
+      return s !== "ARCHIVED" && s !== "DRAFT";
+    };
+
     const loadTournaments = async () => {
       try {
         // Adjust .getAll() if your apiClient uses a different method name
         const data = await tournamentApi.getAll();
-        setTournaments(data.filter((t) => !t.is_deleted));
+        setTournaments(data.filter(isPublic));
       } catch (error) {
         console.error("Error fetching tournaments:", error);
       }
@@ -70,7 +76,13 @@ export default function HomePage() {
       try {
         const liveTournaments = await tournamentApi.getAll();
         if (mounted && liveTournaments && liveTournaments.length > 0) {
-          setTournaments(liveTournaments.filter((t) => !t.is_deleted));
+          setTournaments(
+            liveTournaments.filter((t) => {
+              if (t.is_deleted) return false;
+              const s = (t.status || "").toUpperCase();
+              return s !== "ARCHIVED" && s !== "DRAFT";
+            })
+          );
         }
       } catch {
         // Backend not yet populated; preserve mock tournaments

@@ -92,7 +92,8 @@ async function getTournamentDetails(id: string) {
     }
 
     const data = await res.json();
-    if (data?.is_deleted) {
+    const s = (data?.status || "").toUpperCase();
+    if (data?.is_deleted || s === "ARCHIVED" || s === "DRAFT") {
       return null;
     }
     return data;

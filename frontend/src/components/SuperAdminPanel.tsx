@@ -8,6 +8,7 @@ import {
   deleteTournamentAdmin,
   getBossRegistrations,
   getBossTournaments,
+  updateTournamentStatusAdmin,
   tournamentApi,
 } from '../lib/apiClient';
 import {
@@ -56,6 +57,30 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
   const [confirmInput, setConfirmInput] = useState('');
   const [isDeletingTourney, setIsDeletingTourney] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
+
+  const handleStatusChange = async (tournamentId: number, newStatus: string) => {
+    setUpdatingStatusId(tournamentId);
+    try {
+      const res = await updateTournamentStatusAdmin(tournamentId, newStatus);
+      setActionNotice(res.message || `Tournament status updated to ${newStatus}.`);
+      setTournaments((prev) =>
+        prev.map((t) =>
+          t.id === tournamentId
+            ? {
+                ...t,
+                status: newStatus as any,
+                is_deleted: newStatus === 'ARCHIVED',
+              }
+            : t
+        )
+      );
+    } catch (err: any) {
+      alert(`Error updating tournament status: ${err.message || 'Failed'}`);
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
 
   useEffect(() => {
     if (currentUser?.email === 'aniruddhap626@gmail.com') {
@@ -276,14 +301,26 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#ff5500]/15 text-[#ff7722] border border-[#ff5500]/30">
                         {t.game_type}
                       </span>
-                      {t.is_deleted ? (
+                      {t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED' ? (
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-950 text-red-400 border border-red-500/50 flex items-center gap-1 shadow-[0_0_10px_rgba(239,68,68,0.2)]">
                           <Archive className="h-3 w-3" />
                           ARCHIVED
                         </span>
+                      ) : (t.status || '').toUpperCase() === 'DRAFT' ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-500/40">
+                          DRAFT
+                        </span>
+                      ) : (t.status || '').toUpperCase() === 'ONGOING' ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40">
+                          LIVE
+                        </span>
+                      ) : (t.status || '').toUpperCase() === 'COMPLETED' ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40">
+                          COMPLETED
+                        </span>
                       ) : (
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-500/30">
-                          ACTIVE
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-500/40">
+                          UPCOMING
                         </span>
                       )}
                     </div>
@@ -319,12 +356,39 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-neutral-800/80 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-neutral-500">
-                    Status: <strong className="text-neutral-300">{t.status}</strong>
-                  </span>
-                  {t.is_deleted ? (
-                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-950/40 text-red-400 border border-red-900/50 text-xs font-bold cursor-not-allowed">
+                <div className="mt-4 pt-3 border-t border-neutral-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                      Status:
+                    </label>
+                    <select
+                      value={(t.status || 'UPCOMING').toUpperCase()}
+                      onChange={(e) => handleStatusChange(t.id, e.target.value)}
+                      disabled={updatingStatusId === t.id}
+                      className={`text-xs font-bold uppercase px-2.5 py-1 rounded-lg border focus:outline-none transition-all cursor-pointer ${
+                        (t.status || '').toUpperCase() === 'UPCOMING'
+                          ? 'bg-blue-950/80 text-blue-300 border-blue-600/50'
+                          : (t.status || '').toUpperCase() === 'ONGOING'
+                          ? 'bg-amber-950/80 text-amber-300 border-amber-600/50'
+                          : (t.status || '').toUpperCase() === 'COMPLETED'
+                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/50'
+                          : (t.status || '').toUpperCase() === 'DRAFT'
+                          ? 'bg-purple-950/80 text-purple-300 border-purple-600/50'
+                          : 'bg-red-950/80 text-red-400 border-red-600/50'
+                      }`}
+                    >
+                      <option value="DRAFT" className="bg-neutral-900 text-neutral-200">DRAFT (Hidden)</option>
+                      <option value="UPCOMING" className="bg-neutral-900 text-neutral-200">UPCOMING (Open)</option>
+                      <option value="ONGOING" className="bg-neutral-900 text-neutral-200">ONGOING (Live)</option>
+                      <option value="COMPLETED" className="bg-neutral-900 text-neutral-200">COMPLETED</option>
+                      <option value="ARCHIVED" className="bg-neutral-900 text-neutral-200">ARCHIVED (Audit)</option>
+                    </select>
+                    {updatingStatusId === t.id && (
+                      <RotateCw className="h-3.5 w-3.5 text-orange-400 animate-spin" />
+                    )}
+                  </div>
+                  {t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED' ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-950/40 text-red-400 border border-red-900/50 text-xs font-bold">
                       <Archive className="h-3 w-3" />
                       Archived (Audit Preserved)
                     </span>
@@ -334,7 +398,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-600 text-red-300 hover:text-white border border-red-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete Tournament</span>
+                      <span>Archive</span>
                     </button>
                   )}
                 </div>

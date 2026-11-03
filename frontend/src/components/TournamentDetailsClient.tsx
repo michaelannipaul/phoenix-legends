@@ -206,6 +206,7 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
     selectedStage === "all" ? fixtures : fixtures.filter((f) => f.stage === selectedStage);
 
   const isUserRegistered = registrations.some((r) => r.user_id === user?.id);
+  const normalizedStatus = (tournament?.status || "UPCOMING").toUpperCase();
 
   if (loading && !tournament) {
     return (
@@ -219,12 +220,12 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
     );
   }
 
-  if (!tournament) {
+  if (!tournament || (!isAdmin && (tournament.is_deleted || normalizedStatus === "ARCHIVED" || normalizedStatus === "DRAFT"))) {
     return (
       <div className="min-h-[50vh] flex flex-col items-center justify-center text-center p-6">
-        <h1 className="text-3xl font-display font-bold text-red-500">TOURNAMENT NOT FOUND</h1>
-        <p className="text-neutral-400 mt-2 text-sm">The requested tournament does not exist.</p>
-        <Link href="/tournaments" className="mt-4 px-4 py-2 bg-[#ff5500] text-white text-xs font-bold rounded-lg">
+        <h1 className="text-3xl font-display font-bold text-red-500">TOURNAMENT UNAVAILABLE</h1>
+        <p className="text-neutral-400 mt-2 text-sm">This competition is currently archived, in draft mode, or unavailable to the public.</p>
+        <Link href="/tournaments" className="mt-4 px-4 py-2 bg-[#ff5500] text-white text-xs font-bold rounded-lg font-display uppercase tracking-wider">
           Back to Tournaments
         </Link>
       </div>
@@ -359,12 +360,21 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
                 </span>
               )}
               <span
-                className={`px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase font-display ${
-                  tournament.status === "upcoming"
+                className={`px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase font-display flex items-center gap-1.5 ${
+                  normalizedStatus === "UPCOMING"
                     ? "bg-blue-900/40 text-blue-400 border border-blue-500/40"
-                    : "bg-emerald-900/40 text-emerald-400 border border-emerald-500/40"
+                    : normalizedStatus === "ONGOING"
+                    ? "bg-red-950/60 text-red-400 border border-red-500/40 shadow-[0_0_12px_rgba(239,68,68,0.3)]"
+                    : normalizedStatus === "COMPLETED"
+                    ? "bg-emerald-900/40 text-emerald-400 border border-emerald-500/40"
+                    : normalizedStatus === "DRAFT"
+                    ? "bg-purple-950 text-purple-300 border border-purple-500/40"
+                    : "bg-red-950 text-red-400 border border-red-500/40"
                 }`}
               >
+                {normalizedStatus === "ONGOING" && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-ping" />
+                )}
                 {tournament.status}
               </span>
             </div>
@@ -415,7 +425,7 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span>You are Registered</span>
               </div>
-            ) : tournament.status === "upcoming" ? (
+            ) : normalizedStatus === "UPCOMING" ? (
               <button
                 id="register-tournament-btn"
                 onClick={() => {
@@ -428,9 +438,27 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
                 className="px-5 py-3 rounded-xl bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white text-xs font-bold font-display uppercase tracking-wider shadow-lg shadow-orange-950/50 flex items-center gap-2 cursor-pointer transition-all"
               >
                 <Shield className="w-4 h-4" />
-                <span>Register for Tournament</span>
+                <span>Register Now</span>
               </button>
-            ) : null}
+            ) : normalizedStatus === "ONGOING" ? (
+              <button
+                onClick={() => setActiveTab("fixtures")}
+                className="px-5 py-3 rounded-xl bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:brightness-110 text-white text-xs font-bold font-display uppercase tracking-wider shadow-lg shadow-red-950/60 flex items-center gap-2 cursor-pointer transition-all"
+              >
+                <span className="relative flex h-2.5 w-2.5 mr-0.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                </span>
+                <span>Watch Live Draws</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setActiveTab("standings")}
+                className="px-5 py-3 rounded-xl bg-neutral-900 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white text-xs font-bold font-display uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all"
+              >
+                <span>View Results</span>
+              </button>
+            )}
           </div>
         </div>
 

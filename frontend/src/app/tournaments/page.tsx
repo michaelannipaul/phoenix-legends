@@ -37,6 +37,13 @@ export default function TournamentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"DATE" | "PRIZE">("DATE");
 
+  // Helper to ensure only database-driven active public tournaments are shown
+  const isPublicTournament = (t: Tournament) => {
+    if (t.is_deleted) return false;
+    const s = (t.status || "").toUpperCase();
+    return s !== "ARCHIVED" && s !== "DRAFT";
+  };
+
   // Load tournaments from backend API with fallback
   const fetchTournaments = async () => {
     setIsLoading(true);
@@ -44,15 +51,15 @@ export default function TournamentsPage() {
     try {
       const data = await tournamentApi.getAll();
       if (data && data.length > 0) {
-        setTournaments(data.filter((t) => !t.is_deleted));
+        setTournaments(data.filter(isPublicTournament));
       } else {
         // Fallback to rich mock data if DB is empty
-        setTournaments(MOCK_TOURNAMENTS.filter((t) => !t.is_deleted));
+        setTournaments(MOCK_TOURNAMENTS.filter(isPublicTournament));
       }
     } catch (err: unknown) {
       console.warn("Could not reach backend API, loading offline data:", err);
       // If error occurs, still present rich tournaments so UI is always functional
-      setTournaments(MOCK_TOURNAMENTS.filter((t) => !t.is_deleted));
+      setTournaments(MOCK_TOURNAMENTS.filter(isPublicTournament));
       setIsError(true);
       setErrorMessage("Live API is currently unreachable. Showing cached tournament listings.");
     } finally {
@@ -132,7 +139,7 @@ export default function TournamentsPage() {
         }
 
         // 3. Status filter
-        if (selectedStatus !== "ALL" && t.status !== selectedStatus) {
+        if (selectedStatus !== "ALL" && (t.status || "").toUpperCase() !== (selectedStatus || "").toUpperCase()) {
           return false;
         }
 

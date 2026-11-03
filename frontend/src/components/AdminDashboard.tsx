@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin, getBossTournaments } from "@/lib/apiClient";
+import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin, getBossTournaments, updateTournamentStatusAdmin } from "@/lib/apiClient";
 import {
   Tournament,
   GameType,
@@ -95,6 +95,30 @@ export const AdminDashboard: React.FC = () => {
   const [tournamentToDelete, setTournamentToDelete] = useState<Tournament | null>(null);
   const [confirmDeleteInput, setConfirmDeleteInput] = useState<string>("");
   const [isDeletingTourney, setIsDeletingTourney] = useState<boolean>(false);
+  const [updatingTourneyStatusId, setUpdatingTourneyStatusId] = useState<number | null>(null);
+
+  const handleStatusChangeAdmin = async (tournamentId: number, newStatus: string) => {
+    setUpdatingTourneyStatusId(tournamentId);
+    try {
+      const res = await updateTournamentStatusAdmin(tournamentId, newStatus);
+      setSuccessMsg(res.message || `Tournament status updated to ${newStatus}.`);
+      setTournaments((prev) =>
+        prev.map((t) =>
+          t.id === tournamentId
+            ? {
+                ...t,
+                status: newStatus as any,
+                is_deleted: newStatus === "ARCHIVED",
+              }
+            : t
+        )
+      );
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to update tournament status.");
+    } finally {
+      setUpdatingTourneyStatusId(null);
+    }
+  };
 
 
   // Loading states
@@ -1207,6 +1231,45 @@ export const AdminDashboard: React.FC = () => {
                         )}
                       </div>
                     </div>
+
+                    {/* Dynamic Status Dropdown for Super Admin */}
+                    {user?.email === "aniruddhap626@gmail.com" && (
+                      <div
+                        className="mt-3 pt-2.5 border-t border-[#1e1e24] flex items-center justify-between gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 font-display tracking-wider">
+                            Set Status:
+                          </span>
+                          <select
+                            value={(t.status || "UPCOMING").toUpperCase()}
+                            onChange={(e) => handleStatusChangeAdmin(t.id, e.target.value)}
+                            disabled={updatingTourneyStatusId === t.id}
+                            className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded border focus:outline-none transition-all cursor-pointer ${
+                              (t.status || "").toUpperCase() === "UPCOMING"
+                                ? "bg-blue-950/80 text-blue-300 border-blue-600/50"
+                                : (t.status || "").toUpperCase() === "ONGOING"
+                                ? "bg-amber-950/80 text-amber-300 border-amber-600/50"
+                                : (t.status || "").toUpperCase() === "COMPLETED"
+                                ? "bg-emerald-950/80 text-emerald-300 border-emerald-600/50"
+                                : (t.status || "").toUpperCase() === "DRAFT"
+                                ? "bg-purple-950/80 text-purple-300 border-purple-600/50"
+                                : "bg-red-950/80 text-red-400 border-red-600/50"
+                            }`}
+                          >
+                            <option value="DRAFT" className="bg-neutral-900 text-neutral-200">DRAFT (Hidden)</option>
+                            <option value="UPCOMING" className="bg-neutral-900 text-neutral-200">UPCOMING (Open)</option>
+                            <option value="ONGOING" className="bg-neutral-900 text-neutral-200">ONGOING (Live)</option>
+                            <option value="COMPLETED" className="bg-neutral-900 text-neutral-200">COMPLETED</option>
+                            <option value="ARCHIVED" className="bg-neutral-900 text-neutral-200">ARCHIVED (Audit)</option>
+                          </select>
+                          {updatingTourneyStatusId === t.id && (
+                            <RotateCw className="w-3 h-3 text-orange-400 animate-spin" />
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

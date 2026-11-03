@@ -123,8 +123,12 @@ export const PlayerDashboard: React.FC = () => {
   const fetchUpcomingTournaments = useCallback(async () => {
     setIsLoadingTourneys(true);
     try {
-      const data = await tournamentApi.getAll({ status: "upcoming" });
-      setUpcomingTournaments(data.filter((t) => !t.is_deleted));
+      const data = await tournamentApi.getAll();
+      setUpcomingTournaments(
+        data.filter(
+          (t) => !t.is_deleted && (t.status || "").toUpperCase() === "UPCOMING"
+        )
+      );
     } catch {
       // Fallback
     } finally {

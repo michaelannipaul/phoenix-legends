@@ -1,5 +1,15 @@
 export type GameType = "FC" | "PES";
-export type TournamentStatus = "upcoming" | "ongoing" | "completed";
+export type TournamentStatus =
+  | "DRAFT"
+  | "UPCOMING"
+  | "ONGOING"
+  | "COMPLETED"
+  | "ARCHIVED"
+  | "draft"
+  | "upcoming"
+  | "ongoing"
+  | "completed"
+  | "archived";
 export type PaymentStatus = "free" | "pending" | "completed" | "refunded";
 export type UserRole = "player" | "executive" | "admin";
 export type TournamentFormat = "Round Robin" | "Group Stage" | "Knockout";
