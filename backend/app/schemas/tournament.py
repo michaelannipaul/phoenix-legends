@@ -63,6 +63,14 @@ class TournamentUpdate(BaseModel):
     status: Optional[TournamentStatus] = None
 
 
+class TournamentStatusUpdate(BaseModel):
+    status: TournamentStatus = Field(
+        ...,
+        description="Dynamic status: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'",
+        examples=["UPCOMING"],
+    )
+
+
 class TournamentResponse(TournamentBase):
     """
     Schema for outgoing tournament responses.

@@ -53,6 +53,7 @@ from app.models.match import MatchFixture
 from app.schemas.tournament import (
     TournamentCreate,
     TournamentResponse,
+    TournamentStatusUpdate,
 )
 from app.schemas.registration import RegistrationResponse
 from app.schemas.squad import TournamentSquadResponse, SquadPlayerResponse
@@ -88,8 +89,11 @@ def list_tournaments(
     """
     List tournaments with optional filters and registration count aggregation.
     """
-    # Base query for tournaments (exclude soft-deleted records for public endpoints)
-    query = db.query(Tournament).filter(Tournament.is_deleted == False)
+    # Base query for tournaments (exclude soft-deleted records and hidden states: ARCHIVED, DRAFT)
+    query = db.query(Tournament).filter(
+        Tournament.is_deleted == False,
+        ~Tournament.status.in_(["ARCHIVED", "DRAFT", "archived", "draft"])
+    )
 
     # Apply optional filter: Game Type (FC or PES)
     if game_type is not None:
@@ -272,13 +276,14 @@ def register_for_tournament(
             detail=f"Tournament with ID {id} does not exist.",
         )
 
-    # Step 2: Ensure tournament is open for registration (status must be 'upcoming')
-    if tournament.status != TournamentStatus.UPCOMING:
+    # Step 2: Ensure tournament is open for registration (status must be 'UPCOMING')
+    curr_status = getattr(tournament.status, "value", str(tournament.status)).upper()
+    if curr_status != "UPCOMING" or tournament.is_deleted:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"Registration closed. Tournament '{tournament.title}' is currently "
-                f"'{tournament.status.value}'."
+                f"'{curr_status}'."
             ),
         )
 
@@ -609,7 +614,11 @@ def get_tournament_roster_document(
     Generates an official Federation Document for tournament competitors.
     Used by tournament administrators, organizers, and casters.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+        ~Tournament.status.in_(["ARCHIVED", "DRAFT", "archived", "draft"])
+    ).first()
     if not tournament:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
 
@@ -777,7 +786,11 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
     """
     Returns single tournament with computed registered players count.
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id, Tournament.is_deleted == False).first()
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+        ~Tournament.status.in_(["ARCHIVED", "DRAFT", "archived", "draft"])
+    ).first()
     if not tournament:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
 
@@ -801,6 +814,81 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
         prize_pool=tournament.prize_pool,
         start_date=tournament.start_date,
         status=tournament.status,
+        created_at=tournament.created_at,
+        registered_players_count=reg_count,
+    )
+
+
+@router.patch(
+    "/{tournament_id}/status",
+    response_model=TournamentResponse,
+    summary="Update tournament status (Admin)",
+    description="Dynamically updates the lifecycle status of a tournament: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'."
+)
+def patch_tournament_status(
+    tournament_id: int,
+    payload: TournamentStatusUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    boss_email = request.headers.get("boss-email")
+    auth_header = request.headers.get("authorization")
+    is_boss = boss_email == "aniruddhap626@gmail.com"
+    if not is_boss:
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(status_code=403, detail="Admin authorization required")
+        token = auth_header.split(" ")[1]
+        try:
+            from app.core.security import decode_access_token
+            from app.models.user import User, UserRole
+            token_data = decode_access_token(token)
+            user_id = token_data.get("sub")
+            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
+            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
+                raise HTTPException(status_code=403, detail="Admin authorization required")
+        except Exception:
+            raise HTTPException(status_code=403, detail="Invalid authorization token")
+
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    new_status = payload.status.value if hasattr(payload.status, "value") else str(payload.status).upper()
+    tournament.status = new_status
+    if new_status == "ARCHIVED":
+        tournament.is_deleted = True
+        if tournament.registrations:
+            for reg in tournament.registrations:
+                reg.is_deleted = True
+    elif new_status in ("UPCOMING", "ONGOING", "COMPLETED", "DRAFT"):
+        tournament.is_deleted = False
+        if tournament.registrations:
+            for reg in tournament.registrations:
+                reg.is_deleted = False
+
+    db.commit()
+    db.refresh(tournament)
+
+    reg_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.tournament_id == tournament.id, Registration.is_deleted == False)
+        .scalar() or 0
+    )
+
+    return TournamentResponse(
+        id=tournament.id,
+        title=tournament.title,
+        game_type=tournament.game_type,
+        format_type=tournament.format_type,
+        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
+        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
+        is_auction=bool(getattr(tournament, "is_auction", False)),
+        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
+        entry_fee=tournament.entry_fee,
+        prize_pool=tournament.prize_pool,
+        start_date=tournament.start_date,
+        status=tournament.status,
+        is_deleted=tournament.is_deleted,
         created_at=tournament.created_at,
         registered_players_count=reg_count,
     )

@@ -29,9 +29,20 @@ class GameType(str, enum.Enum):
 
 
 class TournamentStatus(str, enum.Enum):
-    UPCOMING = "upcoming"
-    ONGOING = "ongoing"
-    COMPLETED = "completed"
+    DRAFT = "DRAFT"
+    UPCOMING = "UPCOMING"
+    ONGOING = "ONGOING"
+    COMPLETED = "COMPLETED"
+    ARCHIVED = "ARCHIVED"
+
+    @classmethod
+    def _missing_(cls, value):
+        if isinstance(value, str):
+            val_upper = value.upper()
+            for member in cls:
+                if member.value == val_upper:
+                    return member
+        return None
 
 
 class TournamentFormat(str, enum.Enum):
@@ -92,12 +103,13 @@ class Tournament(Base):
     prize_pool = Column(Float, default=0.0, nullable=False)
     # Scheduled start date and time (saved as absolute UTC)
     start_date = Column(DateTime(timezone=True), nullable=False)
-    # Lifecycle status
+    # Lifecycle dynamic status: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'
     status = Column(
-        Enum(TournamentStatus, values_callable=lambda obj: [e.value for e in obj]),
-        default=TournamentStatus.UPCOMING,
+        String(50),
+        default="UPCOMING",
         nullable=False,
         index=True,
+        doc="Dynamic lifecycle status: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'",
     )
     is_deleted = Column(
         Boolean,

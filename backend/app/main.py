@@ -294,6 +294,91 @@ def delete_tournament_admin(
     }
 
 
+from pydantic import BaseModel as _PydanticBaseModel
+
+
+class TournamentStatusUpdateBody(_PydanticBaseModel):
+    status: str
+
+
+@app.patch("/api/tournaments/{tournament_id}/status", tags=["tournaments", "admin"])
+@app.patch("/api/tournaments/{tournament_id}", tags=["tournaments", "admin"])
+def update_tournament_status_admin(
+    tournament_id: int,
+    payload: TournamentStatusUpdateBody,
+    request: Request,
+    boss_email: Optional[str] = Header(None, description="Super admin authorization header"),
+    db: Session = Depends(get_db),
+):
+    """
+    Dynamic Tournament Status Update Endpoint.
+    Allowed status values: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'.
+    Restricted to super admin (aniruddhap626@gmail.com) or authenticated admin token.
+    """
+    auth_header = request.headers.get("authorization")
+    req_boss_email = request.headers.get("boss-email")
+    is_boss = boss_email == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
+
+    if not is_boss:
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=403,
+                detail="Access Denied: Super Admin or Admin authorization required.",
+            )
+        token = auth_header.split(" ")[1]
+        try:
+            from app.core.security import decode_access_token
+            from app.models.user import User, UserRole
+            token_data = decode_access_token(token)
+            user_id = token_data.get("sub")
+            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
+            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
+                raise HTTPException(status_code=403, detail="Access Denied: Admin authorization required.")
+        except Exception:
+            raise HTTPException(status_code=403, detail="Access Denied: Invalid or expired token.")
+
+    from app.models.tournament import Tournament
+    status_str = payload.status.strip().upper()
+    allowed_statuses = ["DRAFT", "UPCOMING", "ONGOING", "COMPLETED", "ARCHIVED"]
+    if status_str not in allowed_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid tournament status '{payload.status}'. Allowed values: {', '.join(allowed_statuses)}"
+        )
+
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tournament with ID {tournament_id} not found.",
+        )
+
+    tournament.status = status_str
+    # If status is ARCHIVED, mark is_deleted = True; if set back to an active state, unarchive
+    if status_str == "ARCHIVED":
+        tournament.is_deleted = True
+        if tournament.registrations:
+            for reg in tournament.registrations:
+                reg.is_deleted = True
+    elif status_str in ("UPCOMING", "ONGOING", "COMPLETED", "DRAFT"):
+        tournament.is_deleted = False
+        if tournament.registrations:
+            for reg in tournament.registrations:
+                reg.is_deleted = False
+
+    db.commit()
+    db.refresh(tournament)
+
+    return {
+        "status": "success",
+        "message": f"Tournament '{tournament.title}' status successfully updated to {status_str}.",
+        "tournament_id": tournament.id,
+        "title": tournament.title,
+        "tournament_status": tournament.status,
+        "is_deleted": tournament.is_deleted,
+    }
+
+
 @app.get("/api/admin/tournaments", tags=["boss-admin"])
 def get_all_tournaments_boss(
     boss_email: Optional[str] = Header(None),
