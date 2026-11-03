@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { tournamentApi } from "@/lib/apiClient";
-import { MOCK_TOURNAMENTS } from "@/lib/mockData";
 import { Tournament, GameType, TournamentStatus } from "@/types";
 import { useAuth } from "@/context/AuthContext";
 import TournamentCard from "@/components/TournamentCard";
@@ -14,7 +13,6 @@ import {
   Search,
   RotateCcw,
   Flame,
-  AlertCircle,
   CheckCircle2,
   SlidersHorizontal,
 } from "lucide-react";
@@ -26,8 +24,6 @@ export default function TournamentsPage() {
   const [registeredIds, setRegisteredIds] = useState<number[]>([]);
   const [registeringId, setRegisteringId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isError, setIsError] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
   const [regToast, setRegToast] = useState<string | null>(null);
 
   // Filter states
@@ -44,24 +40,19 @@ export default function TournamentsPage() {
     return s !== "ARCHIVED" && s !== "DRAFT";
   };
 
-  // Load tournaments from backend API with fallback
+  // Load tournaments from backend API
   const fetchTournaments = async () => {
     setIsLoading(true);
-    setIsError(false);
     try {
       const data = await tournamentApi.getAll();
       if (data && data.length > 0) {
         setTournaments(data.filter(isPublicTournament));
       } else {
-        // Fallback to rich mock data if DB is empty
-        setTournaments(MOCK_TOURNAMENTS.filter(isPublicTournament));
+        setTournaments([]);
       }
     } catch (err: unknown) {
-      console.warn("Could not reach backend API, loading offline data:", err);
-      // If error occurs, still present rich tournaments so UI is always functional
-      setTournaments(MOCK_TOURNAMENTS.filter(isPublicTournament));
-      setIsError(true);
-      setErrorMessage("Live API is currently unreachable. Showing cached tournament listings.");
+      console.warn("Could not reach backend API:", err);
+      setTournaments([]);
     } finally {
       setIsLoading(false);
     }
@@ -240,23 +231,6 @@ export default function TournamentsPage() {
         </div>
       )}
 
-      {/* Warning banner if backend is in fallback mode */}
-      {isError && (
-        <div className="mb-6 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-950/40 p-3.5 text-xs text-amber-300">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-amber-400" />
-            <span>{errorMessage}</span>
-          </div>
-          <button
-            onClick={fetchTournaments}
-            className="flex items-center gap-1 font-bold text-amber-400 hover:underline"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Retry API
-          </button>
-        </div>
-      )}
-
       {/* Dynamic Filter Controls Bar */}
       <div className="mb-8 rounded-xl border border-[#222228] bg-black/40 backdrop-blur-md p-4 shadow-[0_4px_25px_rgba(0,0,0,0.5)]">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-center">
@@ -421,6 +395,26 @@ export default function TournamentsPage() {
               <div className="h-10 w-full bg-neutral-800 rounded" />
             </div>
           ))}
+        </div>
+      ) : tournaments.length === 0 ? (
+        // Empty State when API fails or returns empty
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-[#222228] bg-black/40 backdrop-blur-md p-12 text-center shadow-[0_4px_25px_rgba(0,0,0,0.5)]">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-neutral-900 text-[#ff5500] border border-[#2a2a35]">
+            <Trophy className="h-8 w-8" />
+          </div>
+          <h3 className="mt-4 text-xl font-bold text-white font-display uppercase tracking-wide">
+            No active tournaments found at this time
+          </h3>
+          <p className="mt-2 max-w-md text-sm text-neutral-400">
+            There are currently no active tournaments available. New competitions and brackets are scheduled regularly, so please check back soon!
+          </p>
+          <button
+            onClick={fetchTournaments}
+            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#ff5500] px-5 py-2.5 text-xs font-bold text-white shadow-[0_0_15px_rgba(255,85,0,0.4)] transition-all hover:bg-[#ff6611]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Refresh Tournaments
+          </button>
         </div>
       ) : filteredTournaments.length === 0 ? (
         // Empty Search Results State
