@@ -335,21 +335,6 @@ export const tournamentApi = {
     );
     return response.data;
   },
-
-  /**
-   * Dynamically update tournament lifecycle status (Admin only).
-   * Status values: 'DRAFT', 'UPCOMING', 'ONGOING', 'COMPLETED', 'ARCHIVED'.
-   */
-  async updateStatus(
-    tournamentId: number,
-    status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-  ): Promise<Tournament> {
-    const response = await apiClient.patch<Tournament>(
-      `/tournaments/${tournamentId}/status`,
-      { status }
-    );
-    return response.data;
-  },
 };
 
 export const matchApi = {
@@ -715,32 +700,6 @@ export const deletePlatformUser = async (targetEmail: string) => {
   return response.json();
 };
 
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
-  return response.json();
-};
-
 export const getAllPlatformUsers = async () => {
   const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/users`, {
     method: 'GET',
@@ -753,32 +712,6 @@ export const getAllPlatformUsers = async () => {
   return response.json();
 };
 
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
-  return response.json();
-};
-
 export const getPlayerStats = async (email: string) => {
   const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/user-stats/${encodeURIComponent(email)}`, {
     method: 'GET',
@@ -788,32 +721,6 @@ export const getPlayerStats = async (email: string) => {
     }
   });
   if (!response.ok) throw new Error("Failed to fetch player stats");
-  return response.json();
-};
-
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
   return response.json();
 };
 
@@ -832,32 +739,6 @@ export const createRazorpayOrder = async (payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error("Failed to create Razorpay order");
-  return response.json();
-};
-
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
   return response.json();
 };
 
@@ -883,32 +764,6 @@ export const deleteTournamentAdmin = async (tournamentId: number) => {
   return response.json();
 };
 
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
-  return response.json();
-};
-
 export const getBossTournaments = async (): Promise<Tournament[]> => {
   const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
   const headers: Record<string, string> = {
@@ -926,32 +781,6 @@ export const getBossTournaments = async (): Promise<Tournament[]> => {
   return response.json();
 };
 
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
-  return response.json();
-};
-
 export const getBossRegistrations = async () => {
   const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/registrations`, {
     method: 'GET',
@@ -961,32 +790,6 @@ export const getBossRegistrations = async () => {
     },
   });
   if (!response.ok) throw new Error("Failed to fetch registrations");
-  return response.json();
-};
-
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
   return response.json();
 };
 
@@ -1007,32 +810,6 @@ export const verifyRazorpayPayment = async (payload: {
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
     throw new Error(errData.detail || "Payment verification failed");
-  }
-  return response.json();
-};
-
-export const updateTournamentStatusAdmin = async (
-  tournamentId: number,
-  status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
-) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
   }
   return response.json();
 };
