@@ -304,6 +304,13 @@ async def login_user(
             detail="Account is disabled. Please contact support.",
         )
 
+    # ---> NEW VERIFICATION CHECK HERE <---
+    if not user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account not verified. Please verify your email/identity."
+        )
+
     # Step 4: Mint JWT access token containing 'id' and 'role' claims
     role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
     token_claims = {
