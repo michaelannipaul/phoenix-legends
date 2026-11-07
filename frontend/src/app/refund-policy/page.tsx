@@ -10,6 +10,7 @@ import {
   Receipt,
   CreditCard,
   ExternalLink,
+  AlertTriangle,
 } from "lucide-react";
 import type { Metadata } from "next";
 
@@ -54,46 +55,60 @@ export default function RefundPolicyPage() {
         </p>
 
         {/* Core Rules Quick Summary Cards */}
-        <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {/* Card 1: 50% Refund Before Start */}
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Card 1: 50% Refund Before 24h Mark */}
           <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-950/20 text-neutral-300">
             <div className="flex items-center gap-2 text-amber-400 font-bold text-sm mb-1">
               <Clock className="h-4 w-4 shrink-0" />
-              <span>Before Tournament Starts</span>
+              <span>&gt; 24h Pre-Kickoff</span>
             </div>
             <p className="text-2xl font-black text-amber-400 font-display mt-2">
               50% Refund
             </p>
             <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-              If a player cancels registration prior to official tournament commencement.
+              If a player informs organizers at least 24 hours prior to scheduled kick-off.
             </p>
           </div>
 
-          {/* Card 2: 0% Refund Once Started */}
+          {/* Card 2: Late Cancellation (< 24h) */}
           <div className="p-4 rounded-xl border border-red-500/30 bg-red-950/20 text-neutral-300">
             <div className="flex items-center gap-2 text-red-400 font-bold text-sm mb-1">
               <Ban className="h-4 w-4 shrink-0" />
-              <span>After Tournament Starts</span>
+              <span>&lt; 24h Cancellation</span>
             </div>
             <p className="text-2xl font-black text-red-500 font-display mt-2">
               No Refund (0%)
             </p>
             <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-              Once fixtures begin, matches are drawn, or the tournament starts, fees are strictly locked.
+              Informing less than 24 hours before kick-off forfeits the registration fee.
             </p>
           </div>
 
-          {/* Card 3: 100% Full Refund if Community Fails */}
+          {/* Card 3: Ban & Toxicity Penalty */}
+          <div className="p-4 rounded-xl border border-rose-500/30 bg-rose-950/20 text-neutral-300">
+            <div className="flex items-center gap-2 text-rose-400 font-bold text-sm mb-1">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Ban Penalty</span>
+            </div>
+            <p className="text-2xl font-black text-rose-500 font-display mt-2">
+              No Refund (0%)
+            </p>
+            <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+              Banned for threats, rule breaches, hacking, or toxicity forfeit all refund eligibility.
+            </p>
+          </div>
+
+          {/* Card 4: 100% Full Refund if Community Fails */}
           <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 text-neutral-300">
             <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm mb-1">
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>Community Cancellation</span>
+              <span>Organizer Cancel</span>
             </div>
             <p className="text-2xl font-black text-emerald-400 font-display mt-2">
-              100% Full Refund
+              100% Refund
             </p>
             <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-              If the Phoenix Legends community fails or is unable to conduct the tournament.
+              If Phoenix Legends fails or is unable to conduct the scheduled tournament.
             </p>
           </div>
         </div>
@@ -106,13 +121,19 @@ export default function RefundPolicyPage() {
             </h2>
             <ol className="space-y-4 list-decimal list-inside text-neutral-300">
               <li className="pl-1">
-                <strong className="text-white">Player Cancellation Before Tournament Start:</strong> If a registered competitor requests cancellation of their registration <em>before</em> the tournament officially begins, a <span className="text-amber-400 font-semibold">50% refund</span> of the tournament entry fee will be issued.
+                <strong className="text-white">Pre-Tournament Cancellation:</strong> If a player wishes to withdraw before the tournament starts, they must inform the organizers at least 24 hours prior to the scheduled kick-off.
               </li>
               <li className="pl-1">
-                <strong className="text-white">Non-Refundability Once Started:</strong> <span className="text-red-400 font-semibold">Once the tournament starts, no refunds will be provided</span> under any circumstances, including player no-shows, forfeits, or in-game disqualifications.
+                <strong className="text-white">50% Refund Eligibility:</strong> Players who notify us before the 24-hour mark will receive a <span className="text-amber-400 font-semibold">50% refund</span> of their tournament entry fee.
               </li>
               <li className="pl-1">
-                <strong className="text-white">Community Failure to Conduct:</strong> If the Phoenix Legends community or administrative staff fails to conduct or completes the cancellation of an event, an automatic <span className="text-emerald-400 font-semibold">100% full refund</span> will be provided to all registered participants.
+                <strong className="text-white">Late Cancellation Penalty:</strong> If a player informs us less than 24 hours before kick-off, <span className="text-red-400 font-semibold">no refund will be given</span>.
+              </li>
+              <li className="pl-1">
+                <strong className="text-white">Ban Penalty:</strong> If a player is banned from the tournament for any reason (including threatening behavior, rule breaches, hacking, or toxicity), <span className="text-red-400 font-semibold">they are not eligible for any refund</span>.
+              </li>
+              <li className="pl-1">
+                <strong className="text-white">Community Failure to Conduct:</strong> If the Phoenix Legends community or administrative staff fails to conduct or cancels an event entirely, an automatic <span className="text-emerald-400 font-semibold">100% full refund</span> will be provided to all registered participants.
               </li>
               <li className="pl-1">
                 <strong className="text-white">Submission of Cancellation Requests:</strong> To request an eligible cancellation, players must contact our support desk via email at{" "}
@@ -137,7 +158,7 @@ export default function RefundPolicyPage() {
               How to Request a Cancellation
             </h3>
             <p className="text-neutral-400">
-              To expedite your request prior to tournament kickoff, draft an email to our supportive desk with the following details:
+              To expedite your request prior to the 24-hour pre-kickoff deadline, draft an email to our support desk with the following details:
             </p>
             <div className="rounded-lg border border-[#2a2a32] bg-[#16161c] p-4 text-xs font-mono space-y-1 text-neutral-300">
               <p><span className="text-neutral-500">To:</span> {SUPPORT_EMAIL}</p>
