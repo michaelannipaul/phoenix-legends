@@ -23,16 +23,12 @@ class AuctionFranchise(Base):
         nullable=False,
         index=True,
     )
-    owner_id = Column(
-        Integer,
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-        doc="User (Executive or Admin) who operates this franchise in the live bidding room",
-    )
-    team_name = Column(String(100), nullable=False, doc="Franchise full team name (e.g. Phoenix Titans)")
-    team_short_code = Column(String(10), nullable=False, default="TEAM", doc="Short code / ticker (e.g. PTN, CSK)")
-    team_logo_url = Column(String(255), nullable=True, doc="Optional team emblem or logo image URL")
+    name = Column(String(100), nullable=False, default="Team", doc="Franchise full team name")
+    team_name = Column(String(100), nullable=False, default="Team", doc="Franchise team name alias")
+    short_code = Column(String(10), nullable=False, default="TEAM", doc="Short code / ticker (e.g. PTN, CSK)")
+    team_short_code = Column(String(10), nullable=False, default="TEAM", doc="Short code alias")
+    logo_url = Column(String(255), nullable=True, doc="Optional team emblem or logo image URL")
+    team_logo_url = Column(String(255), nullable=True, doc="Team emblem alias")
     purse_balance = Column(
         Float,
         default=100.0,
@@ -44,6 +40,13 @@ class AuctionFranchise(Base):
         default=100.0,
         nullable=False,
         doc="Starting purse balance in Crores (Cr) allocated by the host",
+    )
+    owner_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="User (Executive or Admin) who operates this franchise in the live bidding room",
     )
     created_at = Column(
         DateTime(timezone=True),
@@ -61,8 +64,34 @@ class AuctionFranchise(Base):
         foreign_keys="Registration.sold_to_franchise_id",
     )
 
+    def __init__(self, **kwargs):
+        # Synchronize name <-> team_name
+        if "name" in kwargs and "team_name" not in kwargs:
+            kwargs["team_name"] = kwargs["name"]
+        elif "team_name" in kwargs and "name" not in kwargs:
+            kwargs["name"] = kwargs["team_name"]
+
+        # Synchronize short_code <-> team_short_code
+        if "short_code" in kwargs and "team_short_code" not in kwargs:
+            kwargs["team_short_code"] = kwargs["short_code"]
+        elif "team_short_code" in kwargs and "short_code" not in kwargs:
+            kwargs["short_code"] = kwargs["team_short_code"]
+
+        # Synchronize logo_url <-> team_logo_url
+        if "logo_url" in kwargs and "team_logo_url" not in kwargs:
+            kwargs["team_logo_url"] = kwargs["logo_url"]
+        elif "team_logo_url" in kwargs and "logo_url" not in kwargs:
+            kwargs["logo_url"] = kwargs["team_logo_url"]
+
+        # Synchronize purse_balance <-> initial_purse
+        if "purse_balance" in kwargs and "initial_purse" not in kwargs:
+            kwargs["initial_purse"] = kwargs["purse_balance"]
+        elif "initial_purse" in kwargs and "purse_balance" not in kwargs:
+            kwargs["purse_balance"] = kwargs["initial_purse"]
+
+        super().__init__(**kwargs)
+
     def __repr__(self) -> str:
-        return (
-            f"<AuctionFranchise id={self.id} team_name='{self.team_name}' "
-            f"code='{self.team_short_code}' purse={self.purse_balance}Cr>"
-        )
+        display = self.name or self.team_name or "Unknown"
+        code = self.short_code or self.team_short_code or "TEAM"
+        return f"<AuctionFranchise id={self.id} name='{display}' code='{code}' purse={self.purse_balance}Cr>"

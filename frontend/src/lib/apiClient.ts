@@ -34,7 +34,7 @@ import {
 
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "[https://phoenix-legends.onrender.com/api](https://phoenix-legends.onrender.com/api)";
+  process.env.NEXT_PUBLIC_API_URL || "https://phoenix-legends.onrender.com/api";
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -524,21 +524,50 @@ export const auctionApi = {
 
   /**
    * Create an auction franchise (Admin only).
+   * Targets /api/auction/franchises endpoint.
    */
   async createFranchise(
     tournamentId: number,
     data: {
-      team_name: string;
-      team_short_code: string;
+      team_name?: string;
+      name?: string;
+      team_short_code?: string;
+      short_code?: string;
       team_logo_url?: string | null;
+      logo_url?: string | null;
       initial_purse?: number;
+      purse_balance?: number;
       owner_id?: number | null;
     }
   ): Promise<AuctionFranchise> {
-    const response = await apiClient.post<AuctionFranchise>(
-      `/admin/tournaments/${tournamentId}/auction/franchises`,
-      data
-    );
+    const payload = {
+      tournament_id: tournamentId,
+      name: data.name || data.team_name,
+      team_name: data.team_name || data.name,
+      short_code: (data.short_code || data.team_short_code || "TEAM").toUpperCase(),
+      team_short_code: (data.team_short_code || data.short_code || "TEAM").toUpperCase(),
+      purse_balance: data.purse_balance ?? data.initial_purse ?? 100.0,
+      initial_purse: data.initial_purse ?? data.purse_balance ?? 100.0,
+      logo_url: data.logo_url ?? data.team_logo_url ?? null,
+      team_logo_url: data.team_logo_url ?? data.logo_url ?? null,
+      owner_id: data.owner_id ?? null,
+    };
+    let response;
+    try {
+      response = await apiClient.post<AuctionFranchise>(
+        `/v1/auction/franchises`,
+        payload
+      );
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        response = await apiClient.post<AuctionFranchise>(
+          `/auction/franchises`,
+          payload
+        );
+      } else {
+        throw err;
+      }
+    }
     return response.data;
   },
 

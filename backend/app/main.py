@@ -39,6 +39,7 @@ from slowapi.errors import RateLimitExceeded
 from app.db.session import engine, Base
 import app.models  # Ensures all ORM models are registered with Base.metadata
 from app.api.v1 import api_router
+from app.api.v1 import auction as auction_v1
 
 
 @asynccontextmanager
@@ -51,12 +52,13 @@ async def lifespan(app: FastAPI):
     # Create tables if they do not already exist
     try:
         Base.metadata.create_all(bind=engine)
-        # Verify registrations table columns for backward compatibility
+        # Verify table columns for backward compatibility using a single connection
         from sqlalchemy import inspect, text
-        inspector = inspect(engine)
-        if "registrations" in inspector.get_table_names():
-            existing_cols = {c["name"] for c in inspector.get_columns("registrations")}
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            inspector = inspect(conn)
+            table_names = inspector.get_table_names()
+            if "registrations" in table_names:
+                existing_cols = {c["name"] for c in inspector.get_columns("registrations")}
                 if "player_name" not in existing_cols:
                     conn.execute(text("ALTER TABLE registrations ADD COLUMN player_name VARCHAR(100)"))
                 if "game_id" not in existing_cols:
@@ -80,9 +82,8 @@ async def lifespan(app: FastAPI):
                 if "ovr_rating" not in existing_cols:
                     conn.execute(text("ALTER TABLE registrations ADD COLUMN ovr_rating INTEGER DEFAULT 75"))
 
-        if "tournaments" in inspector.get_table_names():
-            existing_t_cols = {c["name"] for c in inspector.get_columns("tournaments")}
-            with engine.begin() as conn:
+            if "tournaments" in table_names:
+                existing_t_cols = {c["name"] for c in inspector.get_columns("tournaments")}
                 if "requires_squad_registration" not in existing_t_cols:
                     conn.execute(text("ALTER TABLE tournaments ADD COLUMN requires_squad_registration BOOLEAN DEFAULT 0"))
                 if "knockout_format" not in existing_t_cols:
@@ -92,13 +93,27 @@ async def lifespan(app: FastAPI):
                 if "default_purse" not in existing_t_cols:
                     conn.execute(text("ALTER TABLE tournaments ADD COLUMN default_purse FLOAT DEFAULT 100.0"))
 
-        if "match_fixtures" in inspector.get_table_names():
-            existing_m_cols = {c["name"] for c in inspector.get_columns("match_fixtures")}
-            with engine.begin() as conn:
+            if "match_fixtures" in table_names:
+                existing_m_cols = {c["name"] for c in inspector.get_columns("match_fixtures")}
                 if "next_match_id" not in existing_m_cols:
                     conn.execute(text("ALTER TABLE match_fixtures ADD COLUMN next_match_id INTEGER"))
                 if "match_report" not in existing_m_cols:
                     conn.execute(text("ALTER TABLE match_fixtures ADD COLUMN match_report TEXT"))
+
+            if "auction_franchises" in table_names:
+                existing_f_cols = {c["name"] for c in inspector.get_columns("auction_franchises")}
+                if "name" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN name VARCHAR(100)"))
+                if "short_code" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN short_code VARCHAR(20) DEFAULT 'TEAM'"))
+                if "logo_url" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN logo_url VARCHAR(255)"))
+                if "team_name" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_name VARCHAR(100)"))
+                if "team_short_code" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_short_code VARCHAR(20) DEFAULT 'TEAM'"))
+                if "team_logo_url" not in existing_f_cols:
+                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_logo_url VARCHAR(255)"))
 
         # Seed baseline platform community statistics if empty
         from app.models.settings import PlatformSettings
@@ -453,6 +468,7 @@ def get_all_registrations_admin(
 # Mounts all active v1 domain routers under /api:
 #   Auth, Tournaments, Announcements, Matches, Chat, Settings, Live Auction
 app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(auction_v1.router, prefix="/api/v1/auction", tags=["Auction"])
 
 
 @app.websocket("/api/ws/auction/{tournament_id}")

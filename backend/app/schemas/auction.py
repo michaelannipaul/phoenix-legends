@@ -45,6 +45,58 @@ class AuctionFranchiseResponse(AuctionFranchiseBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class FranchiseCreate(BaseModel):
+    tournament_id: int = Field(..., description="Target tournament ID")
+    name: Optional[str] = Field(None, min_length=1, max_length=100, description="Franchise full team name")
+    team_name: Optional[str] = Field(None, min_length=1, max_length=100, description="Alternative key for team name")
+    short_code: Optional[str] = Field(None, max_length=20, description="Short code / ticker (e.g. PTN)")
+    team_short_code: Optional[str] = Field(None, max_length=20, description="Alternative key for short code")
+    purse_balance: Optional[float] = Field(default=100.0, ge=0.0, description="Purse in Crores (Cr)")
+    initial_purse: Optional[float] = Field(default=None, ge=0.0, description="Starting purse balance")
+    logo_url: Optional[str] = Field(None, max_length=255, description="Team logo image URL")
+    team_logo_url: Optional[str] = Field(None, max_length=255, description="Alternative key for logo URL")
+    owner_id: Optional[int] = Field(None, description="User ID of Executive or Admin operating the franchise")
+
+    @property
+    def effective_name(self) -> str:
+        val = self.name or self.team_name or ""
+        return val.strip()
+
+    @property
+    def effective_short_code(self) -> str:
+        val = self.short_code or self.team_short_code or "TEAM"
+        return val.strip().upper()
+
+    @property
+    def effective_logo_url(self) -> Optional[str]:
+        return self.logo_url or self.team_logo_url or None
+
+    @property
+    def effective_purse(self) -> float:
+        if self.purse_balance is not None:
+            return float(self.purse_balance)
+        if self.initial_purse is not None:
+            return float(self.initial_purse)
+        return 100.0
+
+
+class FranchiseResponse(BaseModel):
+    id: int
+    tournament_id: int
+    name: str
+    short_code: str
+    purse_balance: float
+    logo_url: Optional[str] = None
+    owner_id: Optional[int] = None
+    team_name: Optional[str] = None
+    team_short_code: Optional[str] = None
+    team_logo_url: Optional[str] = None
+    initial_purse: Optional[float] = None
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PlayerAuctionTierUpdate(BaseModel):
     auction_tier: AuctionTier = Field(..., description="COMMON, EPIC, LEGENDARY, or SURPRISE")
     base_price: float = Field(..., ge=0.05, description="Base starting price in Crores (Cr)")

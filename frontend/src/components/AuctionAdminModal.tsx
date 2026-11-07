@@ -159,9 +159,13 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
       setErrorMsg(null);
       const ownerIdNum = newOwnerId ? parseInt(newOwnerId.trim(), 10) : null;
       await auctionApi.createFranchise(tournament.id, {
+        name: newTeamName.trim(),
         team_name: newTeamName.trim(),
+        short_code: newTeamCode.trim().toUpperCase(),
         team_short_code: newTeamCode.trim().toUpperCase(),
+        logo_url: newTeamLogo.trim() || null,
         team_logo_url: newTeamLogo.trim() || null,
+        purse_balance: Number(newPurse) || 100.0,
         initial_purse: Number(newPurse) || 100.0,
         owner_id: ownerIdNum && !isNaN(ownerIdNum) ? ownerIdNum : null,
       });

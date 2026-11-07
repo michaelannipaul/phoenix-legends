@@ -11,7 +11,7 @@ from alembic import context
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.config import settings
-from app.db.session import Base
+from app.db.base import Base  # Import models via app.db.base for Alembic detection
 import app.models  # Populate Base.metadata with all SQLAlchemy models
 
 # this is the Alembic Config object, which provides

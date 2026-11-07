@@ -40,6 +40,8 @@ from app.schemas.auction import (
     AuctionFranchiseCreate,
     AuctionFranchiseUpdate,
     AuctionFranchiseResponse,
+    FranchiseCreate,
+    FranchiseResponse,
     PlayerAuctionTierUpdate,
     BatchPlayerAuctionTierUpdate,
     AuctionPlayerResponse,
@@ -89,6 +91,122 @@ def _format_auction_player(reg: Registration) -> AuctionPlayerResponse:
 # ==========================================================================
 # 1. Franchise Management Endpoints
 # ==========================================================================
+@router.post(
+    "/franchises",
+    response_model=FranchiseResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add Franchise to Auction",
+    tags=["Auction"],
+)
+@router.post(
+    "/auction/franchises",
+    response_model=FranchiseResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add Franchise to Auction (alias)",
+    tags=["Auction"],
+)
+def create_franchise(
+    payload: FranchiseCreate,
+    db: Session = Depends(get_db),
+):
+    tournament = db.query(Tournament).filter(Tournament.id == payload.tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {payload.tournament_id} not found",
+        )
+
+    franchise_name = payload.effective_name
+    if not franchise_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Franchise team name is required",
+        )
+
+    short_code = payload.effective_short_code
+    purse = payload.effective_purse
+    logo = payload.effective_logo_url
+
+    if payload.owner_id:
+        owner = db.query(User).filter(User.id == payload.owner_id).first()
+        if not owner:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Franchise owner user with ID {payload.owner_id} not found",
+            )
+
+    franchise = AuctionFranchise(
+        tournament_id=payload.tournament_id,
+        name=franchise_name,
+        team_name=franchise_name,
+        short_code=short_code,
+        team_short_code=short_code,
+        purse_balance=round(purse, 2),
+        initial_purse=round(purse, 2),
+        logo_url=logo,
+        team_logo_url=logo,
+        owner_id=payload.owner_id,
+    )
+    db.add(franchise)
+    db.commit()
+    db.refresh(franchise)
+
+    return FranchiseResponse(
+        id=franchise.id,
+        tournament_id=franchise.tournament_id,
+        name=franchise.name or franchise.team_name or franchise_name,
+        short_code=franchise.short_code or franchise.team_short_code or short_code,
+        purse_balance=franchise.purse_balance,
+        logo_url=franchise.logo_url or franchise.team_logo_url,
+        owner_id=franchise.owner_id,
+        team_name=franchise.team_name or franchise.name,
+        team_short_code=franchise.team_short_code or franchise.short_code,
+        team_logo_url=franchise.team_logo_url or franchise.logo_url,
+        initial_purse=getattr(franchise, "initial_purse", franchise.purse_balance),
+        created_at=getattr(franchise, "created_at", None),
+    )
+
+
+@router.get(
+    "/franchises",
+    response_model=List[FranchiseResponse],
+    summary="List auction franchises",
+    tags=["Auction"],
+)
+@router.get(
+    "/auction/franchises",
+    response_model=List[FranchiseResponse],
+    summary="List auction franchises (alias)",
+    tags=["Auction"],
+)
+def get_franchises(
+    tournament_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    query = db.query(AuctionFranchise)
+    if tournament_id is not None:
+        query = query.filter(AuctionFranchise.tournament_id == tournament_id)
+    franchises = query.all()
+
+    return [
+        FranchiseResponse(
+            id=f.id,
+            tournament_id=f.tournament_id,
+            name=f.name or f.team_name or "Unknown",
+            short_code=f.short_code or f.team_short_code or "TEAM",
+            purse_balance=f.purse_balance,
+            logo_url=f.logo_url or f.team_logo_url,
+            owner_id=f.owner_id,
+            team_name=f.team_name or f.name,
+            team_short_code=f.team_short_code or f.short_code,
+            team_logo_url=f.team_logo_url or f.logo_url,
+            initial_purse=getattr(f, "initial_purse", f.purse_balance),
+            created_at=getattr(f, "created_at", None),
+        )
+        for f in franchises
+    ]
+
+
 @router.get(
     "/tournaments/{tournament_id}/auction/franchises",
     response_model=List[AuctionFranchiseResponse],
