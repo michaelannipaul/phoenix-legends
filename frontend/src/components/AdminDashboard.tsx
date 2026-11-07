@@ -169,6 +169,7 @@ export const AdminDashboard: React.FC = () => {
   const [score1, setScore1] = useState<number>(0);
   const [score2, setScore2] = useState<number>(0);
   const [deletingFixtureId, setDeletingFixtureId] = useState<number | null>(null);
+  const [isBulkDeletingFixtures, setIsBulkDeletingFixtures] = useState<boolean>(false);
 
   // Manual Fixture Creation
   const [manualP1, setManualP1] = useState<string>("");
@@ -679,6 +680,40 @@ export const AdminDashboard: React.FC = () => {
       setErrorMsg(formatErrorMessage(err, "Failed to delete match fixture."));
     } finally {
       setDeletingFixtureId(null);
+    }
+  };
+
+  // Handle Bulk Delete All Match Fixtures for Selected Tournament (Admin or Super Admin only)
+  const handleBulkDeleteFixtures = async () => {
+    if (!selectedTournamentId) {
+      setErrorMsg("Please select a tournament first.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "WARNING: Are you absolutely sure you want to delete ALL matches for this tournament? This cannot be undone."
+    );
+    if (!confirmed) return;
+
+    setIsBulkDeletingFixtures(true);
+    clearMessages();
+
+    try {
+      const res = await matchApi.bulkDeleteFixtures(selectedTournamentId);
+      setSuccessMsg(
+        res.message || `All matches for tournament #${selectedTournamentId} have been deleted.`
+      );
+      setTimeout(() => setSuccessMsg(null), 4000);
+
+      // Immediately empty local fixtures list
+      setFixtures([]);
+
+      // Refresh fixtures from backend to verify empty state
+      fetchFixtures(selectedTournamentId);
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to bulk delete matches."));
+    } finally {
+      setIsBulkDeletingFixtures(false);
     }
   };
 
@@ -1350,6 +1385,23 @@ export const AdminDashboard: React.FC = () => {
                 {actionLoading ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 <span>Auto-Generate Draws ({selectedTourney?.format_type || "Format"})</span>
               </button>
+
+              {isPrivilegedAdmin && (
+                <button
+                  id="admin-bulk-delete-matches-btn"
+                  onClick={handleBulkDeleteFixtures}
+                  disabled={isBulkDeletingFixtures || !selectedTournamentId || fixtures.length === 0}
+                  className="px-4 py-2 rounded-lg bg-gradient-to-r from-red-700 to-red-900 hover:from-red-600 hover:to-red-800 text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-md shadow-red-950/40 border border-red-500/30 flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  title="Erase all scheduled match fixtures for this tournament"
+                >
+                  {isBulkDeletingFixtures ? (
+                    <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isBulkDeletingFixtures ? "Erasing..." : "Erase All Fixtures"}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1357,9 +1409,22 @@ export const AdminDashboard: React.FC = () => {
             {/* Fixtures List with Live Score Editing */}
             <div className="lg:col-span-2 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold font-display text-white">
-                  Match Schedule & Live Scores ({fixtures.length})
-                </h3>
+                <div className="flex items-center gap-3">
+                  <h3 className="text-base font-bold font-display text-white">
+                    Match Schedule & Live Scores ({fixtures.length})
+                  </h3>
+                  {isPrivilegedAdmin && fixtures.length > 0 && (
+                    <button
+                      onClick={handleBulkDeleteFixtures}
+                      disabled={isBulkDeletingFixtures}
+                      className="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-900/80 text-red-400 hover:text-red-200 border border-red-500/30 hover:border-red-500/60 font-display font-bold text-[10px] uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Erase all scheduled match fixtures for this tournament"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{isBulkDeletingFixtures ? "Erasing..." : "Erase All Fixtures"}</span>
+                    </button>
+                  )}
+                </div>
                 <span className="text-xs text-neutral-400">
                   Format: <span className="text-[#ff5500] font-semibold">{selectedTourney?.format_type}</span>
                 </span>

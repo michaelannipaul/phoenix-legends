@@ -418,6 +418,21 @@ export const matchApi = {
   },
 
   /**
+   * Bulk-delete all match fixtures for a specific tournament (Admin or Super Admin only).
+   */
+  async bulkDeleteFixtures(
+    tournamentId: number
+  ): Promise<{ status: string; message: string; deleted_count: number; tournament_id: number }> {
+    const response = await apiClient.delete<{
+      status: string;
+      message: string;
+      deleted_count: number;
+      tournament_id: number;
+    }>(`/tournaments/${tournamentId}/matches`);
+    return response.data;
+  },
+
+  /**
    * Fetch official match sheet with squads and match events.
    */
   async getMatchSheet(matchId: number): Promise<MatchSheet> {

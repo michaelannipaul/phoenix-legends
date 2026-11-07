@@ -555,6 +555,69 @@ def delete_fixture(
     }
 
 
+@router.delete(
+    "/tournaments/{tournament_id}/matches",
+    summary="Bulk delete all match fixtures for a tournament (Admin or Super Admin only)",
+    status_code=status.HTTP_200_OK,
+)
+@router.delete(
+    "/tournaments/{tournament_id}/fixtures",
+    summary="Bulk delete all match fixtures for a tournament alias",
+    status_code=status.HTTP_200_OK,
+)
+def bulk_delete_tournament_matches(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_or_superadmin),
+):
+    """
+    Erases all match fixtures for a specific tournament at once.
+    Strictly restricted to users with role 'admin' OR email 'aniruddhap626@gmail.com'.
+    Returns a success message with the count of deleted rows.
+    """
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament with ID {tournament_id} not found.",
+        )
+
+    # 1. Fetch all fixture IDs for this tournament
+    fixtures = db.query(MatchFixture).filter(MatchFixture.tournament_id == tournament_id).all()
+    count = len(fixtures)
+    if count == 0:
+        return {
+            "status": "success",
+            "message": f"No match fixtures found to delete for tournament #{tournament_id}.",
+            "deleted_count": 0,
+            "tournament_id": tournament_id,
+        }
+
+    fixture_ids = [f.id for f in fixtures]
+
+    # 2. Delete child match events
+    db.query(MatchEvent).filter(MatchEvent.match_id.in_(fixture_ids)).delete(synchronize_session=False)
+
+    # 3. Break self-referencing next_match_id links
+    db.query(MatchFixture).filter(MatchFixture.tournament_id == tournament_id).update(
+        {"next_match_id": None}, synchronize_session=False
+    )
+
+    # 4. Bulk delete the match fixtures
+    deleted_rows = db.query(MatchFixture).filter(MatchFixture.tournament_id == tournament_id).delete(
+        synchronize_session=False
+    )
+
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": f"Successfully deleted all {deleted_rows} match fixtures for tournament #{tournament_id}.",
+        "deleted_count": deleted_rows,
+        "tournament_id": tournament_id,
+    }
+
+
 @router.get(
     "/tournaments/{tournament_id}/standings",
     response_model=TournamentStandingsResponse,
