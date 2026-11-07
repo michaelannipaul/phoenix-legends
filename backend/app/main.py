@@ -115,6 +115,15 @@ async def lifespan(app: FastAPI):
                 if "team_logo_url" not in existing_f_cols:
                     conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_logo_url VARCHAR(255)"))
 
+            if "support_tickets" in table_names:
+                existing_st_cols = {c["name"] for c in inspector.get_columns("support_tickets")}
+                if "name" not in existing_st_cols:
+                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN name VARCHAR(100)"))
+                if "email" not in existing_st_cols:
+                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN email VARCHAR(255)"))
+                if "message" not in existing_st_cols:
+                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN message TEXT"))
+
         # Seed baseline platform community statistics if empty
         from app.models.settings import PlatformSettings
         from app.db.session import SessionLocal

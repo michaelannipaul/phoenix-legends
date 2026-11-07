@@ -12,6 +12,7 @@ from app.api.v1.matches import router as matches_router
 from app.api.v1.chat import router as chat_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.auction import router as auction_router
+from app.api.v1.support import router as support_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -22,4 +23,5 @@ api_router.include_router(matches_router)
 api_router.include_router(chat_router)
 api_router.include_router(settings_router)
 api_router.include_router(auction_router)
+api_router.include_router(support_router)
 

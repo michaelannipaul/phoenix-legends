@@ -710,6 +710,24 @@ export const chatApi = {
   },
 };
 
+export const supportApi = {
+  /**
+   * Submit an administrative query / support ticket via the Contact Us form.
+   */
+  async submitInquiry(data: {
+    name: string;
+    email: string;
+    message: string;
+  }): Promise<{ status: string; message: string; ticket_id?: number }> {
+    const response = await apiClient.post<{
+      status: string;
+      message: string;
+      ticket_id?: number;
+    }>("/support-tickets", data);
+    return response.data;
+  },
+};
+
 export const healthApi = {
 
   /**

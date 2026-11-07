@@ -17,12 +17,21 @@ class ChatAskResponse(BaseModel):
     ticket_id: Optional[int] = None
 
 
+class SupportTicketCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="Full name or gaming tag")
+    email: str = Field(..., min_length=3, max_length=255, description="Contact email address")
+    message: str = Field(..., min_length=1, max_length=5000, description="Inquiry or message text")
+
+
 class SupportTicketResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     user_id: Optional[int] = None
-    question: str
+    name: Optional[str] = None
+    email: Optional[str] = None
+    message: Optional[str] = None
+    question: Optional[str] = None
     status: str
     admin_response: Optional[str] = None
     created_at: Optional[datetime] = None

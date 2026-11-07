@@ -13,7 +13,9 @@ import {
   Building2,
   ShieldCheck,
   ExternalLink,
+  Loader2,
 } from "lucide-react";
+import { supportApi, formatErrorMessage } from "@/lib/apiClient";
 
 const SUPPORT_EMAIL = "aniruddhap626@gmail.com";
 const WHATSAPP_URL =
@@ -27,6 +29,7 @@ export default function ContactPage() {
   });
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -49,18 +52,29 @@ export default function ContactPage() {
     setErrorMessage("");
 
     try {
-      // Allow slight network delay simulation for smooth user UX
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      const response = await supportApi.submitInquiry({
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        message: formData.message.trim(),
+      });
 
       setStatus("success");
+      setSuccessMessage(
+        response.message || "Inquiry sent successfully! We will respond within 24 hours."
+      );
       setFormData({
         name: "",
         email: "",
         message: "",
       });
-    } catch {
+    } catch (err: unknown) {
       setStatus("error");
-      setErrorMessage("Unable to submit message. Please try sending directly to " + SUPPORT_EMAIL);
+      setErrorMessage(
+        formatErrorMessage(
+          err,
+          "Unable to submit message. Please try sending directly to " + SUPPORT_EMAIL
+        )
+      );
     }
   };
 
@@ -187,9 +201,9 @@ export default function ContactPage() {
             <div className="mt-6 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4 text-emerald-300 text-sm animate-in fade-in">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
               <div>
-                <p className="font-bold text-white">Message Dispatched Successfully!</p>
+                <p className="font-bold text-white">Inquiry Sent Successfully!</p>
                 <p className="text-xs text-emerald-300/90 mt-0.5">
-                  Thank you for reaching out. The Phoenix Legends support team in Kolkata will review your query and reply via email within 24 hours.
+                  {successMessage || "Inquiry sent successfully! We will respond within 24 hours."}
                 </p>
               </div>
             </div>
@@ -272,8 +286,12 @@ export default function ContactPage() {
                 disabled={status === "submitting"}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3300] to-[#ff6600] px-7 py-3 text-sm font-bold uppercase tracking-wider text-white shadow-[0_4px_20px_rgba(255,85,0,0.35)] transition-all hover:from-[#ff4411] hover:to-[#ff7711] hover:shadow-[0_4px_25px_rgba(255,85,0,0.5)] active:scale-95 disabled:opacity-50 cursor-pointer"
               >
-                <Send className="h-4 w-4" />
-                <span>{status === "submitting" ? "Submitting..." : "Submit Inquiry"}</span>
+                {status === "submitting" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                <span>{status === "submitting" ? "Submitting Inquiry..." : "Submit Inquiry"}</span>
               </button>
 
               <p className="text-[11px] text-neutral-500 text-center sm:text-right">

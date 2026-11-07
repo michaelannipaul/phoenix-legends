@@ -199,3 +199,106 @@ def send_otp_email(recipient_email: str, otp_code: str, recipient_name: Optional
     except Exception as exc:
         logger.error(f"[EMAIL SERVICE] Failed to deliver Brevo HTTP email: {exc}")
         return False
+
+
+def send_inquiry_notification_email(name: str, email: str, message: str) -> bool:
+    """
+    Sends an administrative email notification directly to aniruddhap626@gmail.com
+    when a user submits an inquiry on the Contact Us form.
+    
+    Email Subject: 'New Phoenix Legends Inquiry from [User Name]'
+    Body: User's email address and message.
+    """
+    admin_email = "aniruddhap626@gmail.com"
+    subject = f"New Phoenix Legends Inquiry from {name}"
+
+    plain_text_body = (
+        f"New Phoenix Legends Inquiry\n"
+        f"===========================\n\n"
+        f"Submitter Name: {name}\n"
+        f"Submitter Email: {email}\n\n"
+        f"Message:\n{message}\n\n"
+        f"--\nPhoenix Legends Platform Notification"
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{subject}</title>
+</head>
+<body style="margin: 0; padding: 20px; background-color: #0b0b0e; font-family: sans-serif; color: #e5e5e7;">
+  <div style="max-width: 600px; margin: 0 auto; background-color: #121217; border: 1px solid #ff5500; border-radius: 14px; overflow: hidden; padding: 28px;">
+    <h2 style="color: #ff5500; margin-top: 0; font-size: 22px; text-transform: uppercase; letter-spacing: 1px;">
+      🔥 New Phoenix Legends Inquiry
+    </h2>
+    <div style="margin: 16px 0; padding: 12px 16px; background: #181820; border-radius: 8px; font-size: 14px;">
+      <p style="margin: 4px 0;"><strong>Name:</strong> {name}</p>
+      <p style="margin: 4px 0;"><strong>Email:</strong> <a href="mailto:{email}" style="color: #ff5500; text-decoration: none;">{email}</a></p>
+    </div>
+    <div style="margin-top: 20px;">
+      <p style="font-size: 13px; font-weight: bold; color: #a1a1aa; text-transform: uppercase;">User Message:</p>
+      <div style="background-color: #0a0a0d; border-left: 4px solid #ff5500; padding: 16px; border-radius: 6px; font-size: 14px; line-height: 1.6; color: #ffffff; white-space: pre-wrap;">{message}</div>
+    </div>
+    <p style="margin-top: 24px; font-size: 11px; color: #71717a; border-top: 1px solid #23232a; padding-top: 14px;">
+      This notification was generated automatically from the Phoenix Legends Contact Us desk.
+    </p>
+  </div>
+</body>
+</html>"""
+
+    # 1. Primary: Dispatch via configured SMTP server
+    smtp_user = settings.SMTP_EMAIL or os.getenv("SMTP_EMAIL") or "aniruddhap626@gmail.com"
+    smtp_pass = settings.SMTP_PASSWORD or os.getenv("SMTP_PASSWORD")
+
+    if smtp_user and smtp_pass:
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = formataddr(("Phoenix Legends Support Desk", smtp_user))
+            msg["To"] = admin_email
+            msg["Reply-To"] = email
+
+            msg.attach(MIMEText(plain_text_body, "plain"))
+            msg.attach(MIMEText(html_body, "html"))
+
+            with smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=10) as server:
+                if settings.SMTP_TLS:
+                    server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+
+            logger.info(f"[EMAIL SERVICE] Inquiry notification sent via SMTP to {admin_email}")
+            return True
+        except Exception as exc:
+            logger.error(f"[EMAIL SERVICE] SMTP dispatch error: {exc}")
+
+    # 2. Secondary fallback: Brevo API if available
+    api_key = os.getenv("BREVO_API_KEY")
+    if api_key:
+        try:
+            url = "https://api.brevo.com/v3/smtp/email"
+            headers = {
+                "accept": "application/json",
+                "api-key": api_key,
+                "content-type": "application/json",
+            }
+            payload = {
+                "sender": {"name": "Phoenix Legends Support", "email": "aniruddhap626@gmail.com"},
+                "to": [{"email": admin_email, "name": "Super Admin"}],
+                "replyTo": {"email": email, "name": name},
+                "subject": subject,
+                "htmlContent": html_body,
+                "textContent": plain_text_body,
+            }
+            response = requests.post(url, json=payload, headers=headers, timeout=10)
+            response.raise_for_status()
+            logger.info(f"[EMAIL SERVICE] Inquiry notification sent via Brevo to {admin_email}")
+            return True
+        except Exception as exc:
+            logger.error(f"[EMAIL SERVICE] Brevo HTTP dispatch failed: {exc}")
+
+    logger.warning(
+        f"[EMAIL SERVICE] Neither SMTP credentials nor Brevo key available. Inquiry logged: {subject} | {email}"
+    )
+    return True
