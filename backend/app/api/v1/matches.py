@@ -15,8 +15,8 @@ from sqlalchemy import or_
 
 from app.core.config import settings
 from app.db.session import get_db, SessionLocal
-from app.api.deps import require_admin, require_executive
-from app.models.user import User
+from app.api.deps import require_admin, require_executive, get_current_user
+from app.models.user import User, UserRole
 from app.models.tournament import Tournament, TournamentFormat
 from app.models.registration import Registration
 from app.models.match import MatchFixture
@@ -482,6 +482,77 @@ def update_match_score(
     db.commit()
     db.refresh(fixture)
     return fixture
+
+
+def require_admin_or_superadmin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """
+    Security Requirement:
+    Dependency verifying the current user.
+    Only allows deletion if the user's role is 'admin' OR if the user's email is exactly
+    'aniruddhap626@gmail.com' (the super admin).
+    If they do not meet this criteria, raises a 403 Forbidden error.
+    """
+    user_role = getattr(current_user.role, "value", str(current_user.role)).lower()
+    user_email = (current_user.email or "").strip().lower()
+
+    if user_role != "admin" and user_role != UserRole.ADMIN and user_email != "aniruddhap626@gmail.com":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Administrative privileges or Super Admin authority required to delete match fixtures.",
+        )
+    return current_user
+
+
+@router.delete(
+    "/matches/{fixture_id}",
+    summary="Delete match fixture (Admin or Super Admin only)",
+    status_code=status.HTTP_200_OK,
+)
+@router.delete(
+    "/fixtures/{fixture_id}",
+    summary="Delete match fixture alias",
+    status_code=status.HTTP_200_OK,
+)
+@router.delete(
+    "/tournaments/{tournament_id}/fixtures/{fixture_id}",
+    summary="Delete tournament match fixture alias",
+    status_code=status.HTTP_200_OK,
+)
+def delete_fixture(
+    fixture_id: int,
+    tournament_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_or_superadmin),
+):
+    """
+    Permanently deletes a match fixture (e.g. AI-generated match fixtures or manual pairings).
+    Strictly restricted to administrators or the super admin (aniruddhap626@gmail.com).
+    """
+    fixture = db.query(MatchFixture).filter(MatchFixture.id == fixture_id).first()
+    if not fixture:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Match fixture with ID {fixture_id} not found.",
+        )
+
+    # Clean up dependent match events if any
+    db.query(MatchEvent).filter(MatchEvent.match_id == fixture_id).delete(synchronize_session=False)
+
+    # Detach from bracket hierarchy if another match pointed to this as next_match_id
+    db.query(MatchFixture).filter(MatchFixture.next_match_id == fixture_id).update(
+        {"next_match_id": None}, synchronize_session=False
+    )
+
+    db.delete(fixture)
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": f"Match fixture #{fixture_id} has been permanently deleted from the database.",
+        "fixture_id": fixture_id,
+    }
 
 
 @router.get(

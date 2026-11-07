@@ -404,6 +404,20 @@ export const matchApi = {
   },
 
   /**
+   * Delete a match fixture (Admin or Super Admin only).
+   */
+  async deleteFixture(
+    fixtureId: number
+  ): Promise<{ status: string; message: string; fixture_id: number }> {
+    const response = await apiClient.delete<{
+      status: string;
+      message: string;
+      fixture_id: number;
+    }>(`/matches/${fixtureId}`);
+    return response.data;
+  },
+
+  /**
    * Fetch official match sheet with squads and match events.
    */
   async getMatchSheet(matchId: number): Promise<MatchSheet> {

@@ -56,6 +56,9 @@ import LoadingSpinner from "@/components/LoadingSpinner";
 export const AdminDashboard: React.FC = () => {
   const router = useRouter();
   const { user, isAdmin, isAuthenticated, isLoading: authLoading } = useAuth();
+  const isPrivilegedAdmin = Boolean(
+    isAdmin || user?.role === "admin" || user?.email === "aniruddhap626@gmail.com"
+  );
 
   // Strict Authentication Guard
   useEffect(() => {
@@ -165,6 +168,7 @@ export const AdminDashboard: React.FC = () => {
   const [editingScoreId, setEditingScoreId] = useState<number | null>(null);
   const [score1, setScore1] = useState<number>(0);
   const [score2, setScore2] = useState<number>(0);
+  const [deletingFixtureId, setDeletingFixtureId] = useState<number | null>(null);
 
   // Manual Fixture Creation
   const [manualP1, setManualP1] = useState<string>("");
@@ -494,6 +498,7 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+
   // Phase 3: Official Result Modal Handlers
   const handleOpenOfficialResultModal = async (fixture: MatchFixture) => {
     setOfficialFixture(fixture);
@@ -593,6 +598,7 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+
   // Handle Manual Fixture Creation
   const handleCreateManualFixture = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -625,6 +631,7 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+
   // Handle Update Live Score
   const handleSaveScore = async (fixtureId: number) => {
     clearMessages();
@@ -646,6 +653,35 @@ export const AdminDashboard: React.FC = () => {
       setActionLoading(false);
     }
   };
+
+  // Handle Delete Match Fixture (Admin or Super Admin only)
+  const handleDeleteFixture = async (fixtureId: number) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete match fixture #${fixtureId}? This action is irreversible.`
+    );
+    if (!confirmed) return;
+
+    setDeletingFixtureId(fixtureId);
+    clearMessages();
+    try {
+      const res = await matchApi.deleteFixture(fixtureId);
+      setSuccessMsg(res.message || `Match fixture #${fixtureId} deleted successfully.`);
+      setTimeout(() => setSuccessMsg(null), 3500);
+
+      // Instantly remove from local fixtures list
+      setFixtures((prev) => prev.filter((fix) => fix.id !== fixtureId));
+
+      // Refresh fixtures from backend
+      if (selectedTournamentId) {
+        fetchFixtures(selectedTournamentId);
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatErrorMessage(err, "Failed to delete match fixture."));
+    } finally {
+      setDeletingFixtureId(null);
+    }
+  };
+
 
   // Handle Create Announcement
   const handlePostAnnouncement = async (e: React.FormEvent) => {
@@ -673,6 +709,7 @@ export const AdminDashboard: React.FC = () => {
       setActionLoading(false);
     }
   };
+
 
   // Handle Delete Announcement
   const handleDeleteAnnouncement = async (id: number) => {
@@ -1358,15 +1395,28 @@ export const AdminDashboard: React.FC = () => {
                           <span className="font-display font-semibold text-[#ff5500] uppercase tracking-wider text-[11px]">
                             {f.stage} • Match #{f.id}
                           </span>
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              f.is_completed
-                                ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
-                                : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
-                            }`}
-                          >
-                            {f.is_completed ? "Finished" : "Live / Scheduled"}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                f.is_completed
+                                  ? "bg-emerald-950/70 text-emerald-400 border border-emerald-500/30"
+                                  : "bg-amber-950/70 text-amber-400 border border-amber-500/30"
+                              }`}
+                            >
+                              {f.is_completed ? "Finished" : "Live / Scheduled"}
+                            </span>
+                            {isPrivilegedAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteFixture(f.id)}
+                                disabled={deletingFixtureId === f.id}
+                                className="p-1 rounded bg-red-950/40 hover:bg-red-900/70 text-red-400 hover:text-red-200 border border-red-500/30 hover:border-red-500/60 transition-all cursor-pointer disabled:opacity-50"
+                                title="Delete this match fixture"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {/* Players and Scores Row */}
@@ -1447,14 +1497,29 @@ export const AdminDashboard: React.FC = () => {
 
                         {/* Phase 3: Official Result & Events Action */}
                         <div className="mt-3 pt-2.5 border-t border-[#1e1e28] flex items-center justify-between text-xs">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenOfficialResultModal(f)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181824] hover:bg-[#ff5500]/20 text-neutral-200 hover:text-white border border-[#2b2b3a] hover:border-[#ff5500]/50 font-display text-[11px] font-bold transition-all cursor-pointer"
-                          >
-                            <Trophy className="w-3.5 h-3.5 text-[#ff5500]" />
-                            <span>Official Result & Events</span>
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOfficialResultModal(f)}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181824] hover:bg-[#ff5500]/20 text-neutral-200 hover:text-white border border-[#2b2b3a] hover:border-[#ff5500]/50 font-display text-[11px] font-bold transition-all cursor-pointer"
+                            >
+                              <Trophy className="w-3.5 h-3.5 text-[#ff5500]" />
+                              <span>Official Result & Events</span>
+                            </button>
+
+                            {isPrivilegedAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteFixture(f.id)}
+                                disabled={deletingFixtureId === f.id}
+                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-950/40 hover:bg-red-900/70 text-red-400 hover:text-red-200 border border-red-500/30 hover:border-red-500/60 font-display text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
+                                title="Delete match fixture (Admin/Super Admin only)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{deletingFixtureId === f.id ? "Deleting..." : "Delete"}</span>
+                              </button>
+                            )}
+                          </div>
 
                           {f.is_completed ? (
                             <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
