@@ -200,6 +200,12 @@ def generate_ai_match_recap_task(match_id: int):
     summary="Get tournament match fixtures",
     description="Spectator-accessible endpoint returning all match fixtures and scores for a tournament.",
 )
+@router.get(
+    "/tournaments/{tournament_id}/matches",
+    response_model=List[MatchFixtureResponse],
+    summary="Get tournament match fixtures (alias)",
+    description="Returns all match fixtures for a tournament. Always returns a 200 OK with an empty array [] if no matches are found.",
+)
 def get_tournament_fixtures(
     tournament_id: int,
     stage: Optional[str] = Query(None, description="Optional stage filter e.g. 'Group A'"),
@@ -207,19 +213,14 @@ def get_tournament_fixtures(
 ) -> List[MatchFixture]:
     """
     Returns fixtures for a tournament, ordered by stage and fixture ID.
+    Never raises a 404 error if query results are empty; returns 200 OK with an empty list [].
     """
-    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
-    if not tournament:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Tournament with ID {tournament_id} not found.",
-        )
-
     query = db.query(MatchFixture).filter(MatchFixture.tournament_id == tournament_id)
     if stage:
         query = query.filter(MatchFixture.stage == stage)
 
-    return query.order_by(MatchFixture.stage.asc(), MatchFixture.id.asc()).all()
+    fixtures = query.order_by(MatchFixture.stage.asc(), MatchFixture.id.asc()).all()
+    return fixtures or []
 
 
 @router.get(

@@ -340,13 +340,21 @@ export const tournamentApi = {
 export const matchApi = {
   /**
    * Fetch match fixtures for a specific tournament (Spectator accessible).
+   * Safely returns empty array [] on 404 or when 0 matches are scheduled.
    */
   async getFixtures(tournamentId: number, stage?: string): Promise<MatchFixture[]> {
-    const response = await apiClient.get<MatchFixture[]>(
-      `/tournaments/${tournamentId}/fixtures`,
-      { params: stage ? { stage } : undefined }
-    );
-    return response.data;
+    try {
+      const response = await apiClient.get<MatchFixture[]>(
+        `/tournaments/${tournamentId}/fixtures`,
+        { params: stage ? { stage } : undefined }
+      );
+      return Array.isArray(response.data) ? response.data : [];
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        return [];
+      }
+      throw err;
+    }
   },
 
   /**

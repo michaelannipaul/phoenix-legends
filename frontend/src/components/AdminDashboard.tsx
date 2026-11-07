@@ -211,13 +211,20 @@ export const AdminDashboard: React.FC = () => {
     setLoadingFixtures(true);
     try {
       const [fixtureData, regData] = await Promise.all([
-        matchApi.getFixtures(tourneyId),
-        tournamentApi.getRegistrations(tourneyId),
+        matchApi.getFixtures(tourneyId).catch(() => [] as MatchFixture[]),
+        tournamentApi.getRegistrations(tourneyId).catch(() => [] as Registration[]),
       ]);
-      setFixtures(fixtureData);
-      setRegistrations(regData);
+      const safeFixtures = Array.isArray(fixtureData) ? fixtureData : [];
+      setFixtures(safeFixtures);
+      setRegistrations(Array.isArray(regData) ? regData : []);
+
+      // If matches loaded successfully or return empty array, clear any fixture error message
+      setErrorMsg((prev) =>
+        prev === "Failed to load match fixtures for this tournament." ? null : prev
+      );
     } catch {
-      setErrorMsg("Failed to load match fixtures for this tournament.");
+      // Gracefully show empty state UI without triggering error banner
+      setFixtures([]);
     } finally {
       setLoadingFixtures(false);
     }
