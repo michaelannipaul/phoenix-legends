@@ -301,8 +301,8 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
               disabled={actionLoading}
               className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display text-xs font-bold uppercase tracking-wider shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Generate Bracket Draws</span>
+              {actionLoading ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>{actionLoading ? "Generating Draws..." : "Generate Bracket Draws"}</span>
             </button>
             <button
               onClick={fetchAllData}

@@ -170,6 +170,7 @@ export const AdminDashboard: React.FC = () => {
   const [score2, setScore2] = useState<number>(0);
   const [deletingFixtureId, setDeletingFixtureId] = useState<number | null>(null);
   const [isBulkDeletingFixtures, setIsBulkDeletingFixtures] = useState<boolean>(false);
+  const [isGeneratingFixtures, setIsGeneratingFixtures] = useState<boolean>(false);
 
   // Manual Fixture Creation
   const [manualP1, setManualP1] = useState<string>("");
@@ -588,7 +589,7 @@ export const AdminDashboard: React.FC = () => {
   const handleGenerateFixtures = async () => {
     if (!selectedTournamentId) return;
     clearMessages();
-    setActionLoading(true);
+    setIsGeneratingFixtures(true);
 
     try {
       const gen = await matchApi.generateFixtures(selectedTournamentId);
@@ -602,7 +603,7 @@ export const AdminDashboard: React.FC = () => {
         )
       );
     } finally {
-      setActionLoading(false);
+      setIsGeneratingFixtures(false);
     }
   };
 
@@ -1386,11 +1387,15 @@ export const AdminDashboard: React.FC = () => {
               <button
                 id="admin-generate-fixtures-btn"
                 onClick={handleGenerateFixtures}
-                disabled={actionLoading || !selectedTournamentId}
+                disabled={isGeneratingFixtures || !selectedTournamentId}
                 className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-md shadow-orange-950/40 flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                {actionLoading ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                <span>Auto-Generate Draws ({selectedTourney?.format_type || "Format"})</span>
+                {isGeneratingFixtures ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>
+                  {isGeneratingFixtures
+                    ? "Generating Draws..."
+                    : `Auto-Generate Draws (${selectedTourney?.format_type || "Format"})`}
+                </span>
               </button>
 
               {isPrivilegedAdmin && (

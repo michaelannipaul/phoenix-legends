@@ -369,10 +369,13 @@ export const matchApi = {
 
   /**
    * Automatically generate fixtures for a tournament (Admin only).
+   * Generates AI/bracket draws which can take longer on backend — set timeout to 30000ms.
    */
   async generateFixtures(tournamentId: number): Promise<MatchFixture[]> {
     const response = await apiClient.post<MatchFixture[]>(
-      `/tournaments/${tournamentId}/fixtures/generate`
+      `/tournaments/${tournamentId}/fixtures/generate`,
+      {},
+      { timeout: 30000 }
     );
     return response.data;
   },
