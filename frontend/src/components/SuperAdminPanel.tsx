@@ -51,6 +51,15 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [registrations, setRegistrations] = useState<BossRegistration[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+
+  const filteredUsers = users.filter((person) => {
+    const searchLower = searchTerm.toLowerCase();
+    return (
+      person.name?.toLowerCase().includes(searchLower) ||
+      person.email?.toLowerCase().includes(searchLower)
+    );
+  });
 
   // Red Confirmation Modal State for Tournament Deletion
   const [tournamentToDelete, setTournamentToDelete] = useState<Tournament | null>(null);
@@ -253,32 +262,47 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
       {/* TAB 1: USERS REGISTRY */}
       {activeTab === 'users' && (
         <div className="flex flex-col gap-3">
-          {users.map((u, i) => (
-            <div
-              key={i}
-              className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-neutral-900/80 p-4 rounded-xl border border-neutral-800 hover:border-neutral-700 transition-colors"
-            >
-              <div>
-                <Link
-                  href={`/boss-admin/player/${encodeURIComponent(u.email)}`}
-                  className="text-blue-400 hover:text-blue-300 font-bold block text-sm underline cursor-pointer"
-                >
-                  {u.name}
-                </Link>
-                <div className="flex items-center gap-3 mt-1 text-xs text-neutral-400">
-                  <span>{u.email}</span>
-                  {u.phone && <span>• {u.phone}</span>}
-                </div>
-              </div>
-              <button
-                onClick={() => handleDeleteUser(u.email)}
-                className="bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Erase Player</span>
-              </button>
+          <div className="mb-4">
+            <input
+              type="text"
+              placeholder="🔍 Search by name or email..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full md:w-1/3 px-4 py-2 bg-gray-900 border border-gray-700 text-white rounded focus:outline-none focus:border-orange-500 transition-colors"
+            />
+          </div>
+          {filteredUsers.length === 0 ? (
+            <div className="p-6 text-center text-neutral-500 bg-neutral-900/40 rounded-xl border border-neutral-800">
+              No matching players found.
             </div>
-          ))}
+          ) : (
+            filteredUsers.map((u, i) => (
+              <div
+                key={i}
+                className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-neutral-900/80 p-4 rounded-xl border border-neutral-800 hover:border-neutral-700 transition-colors"
+              >
+                <div>
+                  <Link
+                    href={`/boss-admin/player/${encodeURIComponent(u.email)}`}
+                    className="text-blue-400 hover:text-blue-300 font-bold block text-sm underline cursor-pointer"
+                  >
+                    {u.name}
+                  </Link>
+                  <div className="flex items-center gap-3 mt-1 text-xs text-neutral-400">
+                    <span>{u.email}</span>
+                    {u.phone && <span>• {u.phone}</span>}
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleDeleteUser(u.email)}
+                  className="bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Erase Player</span>
+                </button>
+              </div>
+            ))
+          )}
         </div>
       )}
 
