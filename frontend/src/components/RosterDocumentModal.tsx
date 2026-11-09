@@ -393,7 +393,7 @@ export const RosterDocumentModal: React.FC<RosterDocumentModalProps> = ({
                       {doc.competitors.map((c) => (
                         <tr
                           key={c.registration_id}
-                          className="hover:bg-[#16161e] transition-colors print:hover:bg-transparent"
+                          className="hover:bg-[#16161e] transition-colors print:hover:bg-transparent print:break-inside-avoid print:text-black print:border-b-neutral-300"
                         >
                           <td className="px-3.5 py-3 font-display font-bold text-[#ff5500] print:text-black">
                             #{c.slot_number}

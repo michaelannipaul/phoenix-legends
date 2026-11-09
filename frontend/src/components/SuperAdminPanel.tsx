@@ -177,22 +177,22 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
   };
 
   return (
-    <div className="mt-8 p-6 border border-red-900/80 bg-neutral-950 rounded-2xl shadow-2xl">
+    <div className="mt-8 p-6 border border-red-900/80 bg-neutral-950 rounded-2xl shadow-2xl print:bg-white print:text-black print:border-none print:shadow-none print:mt-0 print:p-0">
       {/* Top Header Badge */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 border-b border-red-900/60 pb-4">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 border-b border-red-900/60 pb-4 print:border-b-neutral-300">
         <div>
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-6 w-6 text-red-500 animate-pulse" />
-            <h3 className="text-red-500 font-extrabold text-2xl tracking-wider uppercase font-display">
+            <ShieldAlert className="h-6 w-6 text-red-500 animate-pulse print:hidden" />
+            <h3 className="text-red-500 font-extrabold text-2xl tracking-wider uppercase font-display print:text-black">
               RESTRICTED: Boss Override
             </h3>
           </div>
-          <p className="text-xs text-neutral-400 mt-1">
+          <p className="text-xs text-neutral-400 mt-1 print:text-neutral-600">
             Super Administrator Command Hub • Full Database Control &amp; Razorpay Audit
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 print:hidden">
           <button
             onClick={loadInitialData}
             disabled={loading}
@@ -209,7 +209,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
 
       {/* Action Notification Banner */}
       {actionNotice && (
-        <div className="mb-6 flex items-center justify-between p-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 text-emerald-300 text-xs">
+        <div className="mb-6 flex items-center justify-between p-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 text-emerald-300 text-xs print:hidden">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <span>{actionNotice}</span>
@@ -221,7 +221,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center gap-2 mb-6 border-b border-neutral-800 pb-3">
+      <div className="flex items-center gap-2 mb-6 border-b border-neutral-800 pb-3 print:hidden">
         <button
           onClick={() => setActiveTab('users')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer ${
@@ -279,23 +279,23 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
             filteredUsers.map((u, i) => (
               <div
                 key={i}
-                className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-neutral-900/80 p-4 rounded-xl border border-neutral-800 hover:border-neutral-700 transition-colors"
+                className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-neutral-900/80 p-4 rounded-xl border border-neutral-800 hover:border-neutral-700 transition-colors print:bg-white print:border-b-neutral-300 print:text-black print:break-inside-avoid print:p-2"
               >
                 <div>
                   <Link
                     href={`/boss-admin/player/${encodeURIComponent(u.email)}`}
-                    className="text-blue-400 hover:text-blue-300 font-bold block text-sm underline cursor-pointer"
+                    className="text-blue-400 hover:text-blue-300 font-bold block text-sm underline cursor-pointer print:text-black print:no-underline"
                   >
                     {u.name}
                   </Link>
-                  <div className="flex items-center gap-3 mt-1 text-xs text-neutral-400">
+                  <div className="flex items-center gap-3 mt-1 text-xs text-neutral-400 print:text-neutral-700">
                     <span>{u.email}</span>
                     {u.phone && <span>• {u.phone}</span>}
                   </div>
                 </div>
                 <button
                   onClick={() => handleDeleteUser(u.email)}
-                  className="bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer print:hidden"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Erase Player</span>
@@ -456,23 +456,23 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                 </tr>
               ) : (
                 registrations.map((r, idx) => (
-                  <tr key={r.id} className="hover:bg-neutral-900/80 transition-colors">
-                    <td className="px-4 py-3 text-center font-mono text-neutral-500">{idx + 1}</td>
+                  <tr key={r.id} className="hover:bg-neutral-900/80 transition-colors print:break-inside-avoid print:text-black print:border-b-neutral-300">
+                    <td className="px-4 py-3 text-center font-mono text-neutral-500 print:text-black">{idx + 1}</td>
                     <td className="px-4 py-3">
-                      <div className="font-bold text-white">{r.player_name}</div>
-                      <div className="text-[11px] text-neutral-400">{r.email}</div>
-                      <div className="text-[10px] font-mono text-cyan-400">{r.game_id}</div>
+                      <div className="font-bold text-white print:text-black">{r.player_name}</div>
+                      <div className="text-[11px] text-neutral-400 print:text-neutral-700">{r.email}</div>
+                      <div className="text-[10px] font-mono text-cyan-400 print:text-neutral-800">{r.game_id}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-neutral-200 line-clamp-1">{r.tournament_title}</div>
-                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                      <div className="font-semibold text-neutral-200 line-clamp-1 print:text-black">{r.tournament_title}</div>
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 print:border print:border-neutral-300 print:text-black print:bg-white">
                         {r.game_type}
                       </span>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider print:border print:border-neutral-300 print:bg-white print:text-black ${
                             r.payment_status.toLowerCase() === 'paid' || r.payment_status.toLowerCase() === 'completed'
                               ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40'
                               : r.payment_status.toLowerCase() === 'free'
@@ -483,33 +483,33 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                           {r.payment_status}
                         </span>
                         {r.is_deleted && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-600/50">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-600/50 print:text-black">
                             Archived
                           </span>
                         )}
                       </div>
                     </td>
                     {/* Razorpay Order ID */}
-                    <td className="px-4 py-3 font-mono text-neutral-300">
+                    <td className="px-4 py-3 font-mono text-neutral-300 print:text-black">
                       {r.razorpay_order_id && r.razorpay_order_id !== '—' ? (
-                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-amber-300 border border-neutral-700">
+                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-amber-300 border border-neutral-700 print:border-none print:bg-transparent print:text-black">
                           {r.razorpay_order_id}
                         </span>
                       ) : (
-                        <span className="text-neutral-500">—</span>
+                        <span className="text-neutral-500 print:text-neutral-400">—</span>
                       )}
                     </td>
                     {/* Razorpay Payment ID */}
-                    <td className="px-4 py-3 font-mono text-neutral-300">
+                    <td className="px-4 py-3 font-mono text-neutral-300 print:text-black">
                       {r.razorpay_payment_id && r.razorpay_payment_id !== '—' ? (
-                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-emerald-300 border border-neutral-700">
+                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-emerald-300 border border-neutral-700 print:border-none print:bg-transparent print:text-black">
                           {r.razorpay_payment_id}
                         </span>
                       ) : (
-                        <span className="text-neutral-500">—</span>
+                        <span className="text-neutral-500 print:text-neutral-400">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-neutral-400 whitespace-nowrap">
+                    <td className="px-4 py-3 text-neutral-400 whitespace-nowrap print:text-black">
                       {r.registration_date ? new Date(r.registration_date).toLocaleDateString() : 'N/A'}
                     </td>
                   </tr>

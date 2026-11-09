@@ -209,3 +209,39 @@ body {
   animation: pitchPan 30s ease-in-out infinite;
 }
 
+/* Print Optimization for Official PDF / Hardcopy Dossiers */
+@media print {
+  @page {
+    margin: 10mm;
+    size: auto;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+  }
+
+  /* Strip non-essential background layers, animations, and glowing lights */
+  nav, footer, #arena-chat, #global-chat-container, .print\:hidden {
+    display: none !important;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+}
+
