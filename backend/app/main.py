@@ -93,6 +93,12 @@ async def lifespan(app: FastAPI):
                     conn.execute(text("ALTER TABLE tournaments ADD COLUMN is_auction BOOLEAN DEFAULT 0"))
                 if "default_purse" not in existing_t_cols:
                     conn.execute(text("ALTER TABLE tournaments ADD COLUMN default_purse FLOAT DEFAULT 100.0"))
+                if "auto_timer_enabled" not in existing_t_cols:
+                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN auto_timer_enabled BOOLEAN DEFAULT 1"))
+                if "no_bid_unsold_seconds" not in existing_t_cols:
+                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN no_bid_unsold_seconds INTEGER DEFAULT 30"))
+                if "bid_gap_seconds" not in existing_t_cols:
+                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN bid_gap_seconds INTEGER DEFAULT 60"))
 
             if "match_fixtures" in table_names:
                 existing_m_cols = {c["name"] for c in inspector.get_columns("match_fixtures")}

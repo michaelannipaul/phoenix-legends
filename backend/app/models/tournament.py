@@ -97,6 +97,24 @@ class Tournament(Base):
         nullable=False,
         doc="Starting purse budget in Crores allocated to each franchise",
     )
+    auto_timer_enabled = Column(
+        Boolean,
+        default=True,
+        nullable=False,
+        doc="Whether automated countdown timers are enabled for live auction",
+    )
+    no_bid_unsold_seconds = Column(
+        Integer,
+        default=30,
+        nullable=False,
+        doc="Seconds before lot is automatically marked unsold if no opening bid arrives",
+    )
+    bid_gap_seconds = Column(
+        Integer,
+        default=60,
+        nullable=False,
+        doc="Max thinking gap seconds between bids before lot is automatically marked sold",
+    )
     # Entry fee in integer units (e.g. 0 = Free-to-play, >0 = Paid entry)
     entry_fee = Column(Integer, default=0, nullable=False)
     # Total prize pool purse

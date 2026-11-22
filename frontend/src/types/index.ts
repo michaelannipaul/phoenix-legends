@@ -183,6 +183,26 @@ export interface AuctionRoomState {
     team_short_code: string;
     timestamp: string;
   }>;
+  auto_timer_enabled?: boolean;
+  no_bid_unsold_seconds?: number;
+  bid_gap_seconds?: number;
+  timer_phase?: "opening_bid" | "bid_gap" | "paused" | "idle" | string;
+  timer_expires_at?: string | null;
+  timer_remaining_paused_sec?: number | null;
+  server_time?: string | null;
+  active_warning?: string | null;
+}
+
+export interface AuctionSettings {
+  auto_timer_enabled: boolean;
+  no_bid_unsold_seconds: number;
+  bid_gap_seconds: number;
+}
+
+export interface AuctionSettingsUpdatePayload {
+  auto_timer_enabled?: boolean;
+  no_bid_unsold_seconds?: number;
+  bid_gap_seconds?: number;
 }
 
 export interface AuthResponse {

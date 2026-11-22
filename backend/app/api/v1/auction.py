@@ -8,7 +8,8 @@ Supports:
   with asyncio.Lock race condition prevention and instant state broadcasts.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import asyncio
 from typing import List, Optional, Dict, Any
 import logging
 
@@ -40,6 +41,8 @@ from app.schemas.auction import (
     AuctionFranchiseCreate,
     AuctionFranchiseUpdate,
     AuctionFranchiseResponse,
+    AuctionSettingsUpdate,
+    AuctionSettingsResponse,
     FranchiseCaptainAssignment,
     UserCaptainAssignment,
     UserSearchItem,
@@ -749,6 +752,11 @@ def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Tournament not found")
 
     room = auction_manager.get_room(tournament_id)
+    # Sync timer settings from DB record
+    room.auto_timer_enabled = getattr(tourney, "auto_timer_enabled", True)
+    room.no_bid_unsold_seconds = getattr(tourney, "no_bid_unsold_seconds", 30) or 30
+    room.bid_gap_seconds = getattr(tourney, "bid_gap_seconds", 60) or 60
+
     franchises = get_auction_franchises(tournament_id, db)
 
     curr_player_resp = None
@@ -770,7 +778,304 @@ def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
         spectator_count=room.get_spectator_count(),
         franchises=franchises,
         bid_history=room.bid_history[-20:],
+        auto_timer_enabled=room.auto_timer_enabled,
+        no_bid_unsold_seconds=room.no_bid_unsold_seconds,
+        bid_gap_seconds=room.bid_gap_seconds,
+        timer_phase=room.timer_phase,
+        timer_expires_at=room.timer_expires_at,
+        timer_remaining_paused_sec=room.timer_remaining_paused_sec,
+        server_time=datetime.now(timezone.utc).isoformat(),
     )
+
+
+# --------------------------------------------------------------------------
+# Configurable Timer Settings & Control Endpoints
+# --------------------------------------------------------------------------
+@router.patch(
+    "/admin/tournaments/{tournament_id}/auction/settings",
+    response_model=AuctionSettingsResponse,
+    summary="Update auction timer settings (Admin only)",
+)
+@router.patch(
+    "/tournaments/{tournament_id}/auction/settings",
+    response_model=AuctionSettingsResponse,
+    summary="Update auction timer settings (Admin only - alias)",
+)
+async def update_auction_settings(
+    tournament_id: int,
+    payload: AuctionSettingsUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    room = auction_manager.get_room(tournament_id)
+
+    if payload.auto_timer_enabled is not None:
+        tourney.auto_timer_enabled = payload.auto_timer_enabled
+        room.auto_timer_enabled = payload.auto_timer_enabled
+        if not payload.auto_timer_enabled:
+            room.cancel_timer()
+            room.timer_phase = "idle"
+            room.timer_expires_at = None
+
+    if payload.no_bid_unsold_seconds is not None:
+        tourney.no_bid_unsold_seconds = payload.no_bid_unsold_seconds
+        room.no_bid_unsold_seconds = payload.no_bid_unsold_seconds
+
+    if payload.bid_gap_seconds is not None:
+        tourney.bid_gap_seconds = payload.bid_gap_seconds
+        room.bid_gap_seconds = payload.bid_gap_seconds
+
+    db.commit()
+    db.refresh(tourney)
+
+    # Broadcast updated settings to WebSocket room
+    await auction_manager.broadcast(
+        tournament_id,
+        {
+            "type": "TIMER_SETTINGS_UPDATED",
+            "auto_timer_enabled": room.auto_timer_enabled,
+            "no_bid_unsold_seconds": room.no_bid_unsold_seconds,
+            "bid_gap_seconds": room.bid_gap_seconds,
+            "timer_phase": room.timer_phase,
+            "timer_expires_at": room.timer_expires_at,
+            "server_time": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+    return AuctionSettingsResponse(
+        auto_timer_enabled=tourney.auto_timer_enabled,
+        no_bid_unsold_seconds=tourney.no_bid_unsold_seconds,
+        bid_gap_seconds=tourney.bid_gap_seconds,
+    )
+
+
+@router.get(
+    "/admin/tournaments/{tournament_id}/auction/settings",
+    response_model=AuctionSettingsResponse,
+    summary="Get auction timer settings",
+)
+@router.get(
+    "/tournaments/{tournament_id}/auction/settings",
+    response_model=AuctionSettingsResponse,
+    summary="Get auction timer settings (alias)",
+)
+def get_auction_settings(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    return AuctionSettingsResponse(
+        auto_timer_enabled=getattr(tourney, "auto_timer_enabled", True),
+        no_bid_unsold_seconds=getattr(tourney, "no_bid_unsold_seconds", 30) or 30,
+        bid_gap_seconds=getattr(tourney, "bid_gap_seconds", 60) or 60,
+    )
+
+
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/timer/pause",
+    summary="Pause active countdown timer (Host only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/timer/pause",
+    summary="Pause active countdown timer (Host only - alias)",
+)
+async def pause_timer_endpoint(
+    tournament_id: int,
+    admin: User = Depends(require_admin),
+):
+    room = auction_manager.get_room(tournament_id)
+    async with room.lock:
+        if room.pause_timer():
+            await auction_manager.broadcast(
+                tournament_id,
+                {
+                    "type": "TIMER_PAUSED",
+                    "timer_phase": room.timer_phase,
+                    "timer_remaining_paused_sec": room.timer_remaining_paused_sec,
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            return {"status": "paused", "remaining_seconds": room.timer_remaining_paused_sec}
+    return {"status": "ignored", "reason": "Timer was not running or not in active phase"}
+
+
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/timer/resume",
+    summary="Resume paused countdown timer (Host only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/timer/resume",
+    summary="Resume paused countdown timer (Host only - alias)",
+)
+async def resume_timer_endpoint(
+    tournament_id: int,
+    admin: User = Depends(require_admin),
+):
+    room = auction_manager.get_room(tournament_id)
+    async with room.lock:
+        if room.resume_timer(handle_timer_expiration):
+            await auction_manager.broadcast(
+                tournament_id,
+                {
+                    "type": "TIMER_RESUMED",
+                    "timer_phase": room.timer_phase,
+                    "timer_expires_at": room.timer_expires_at,
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            return {"status": "resumed", "timer_expires_at": room.timer_expires_at}
+    return {"status": "ignored", "reason": "Timer was not paused"}
+
+
+# --------------------------------------------------------------------------
+# Auto-Resolution Execution Helpers
+# --------------------------------------------------------------------------
+async def handle_timer_expiration(tournament_id: int, phase: str):
+    logger.info(f"Auction timer expired for tournament {tournament_id} in phase '{phase}'")
+    if phase == "opening_bid":
+        await execute_mark_unsold(tournament_id, auto_reason="Opening 30s bid window expired with no bids.")
+    elif phase == "bid_gap":
+        await execute_mark_sold(tournament_id, auto_reason="Max 60s thinking time expired.")
+
+
+async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = None) -> bool:
+    room = auction_manager.get_room(tournament_id)
+    async with room.lock:
+        room.reset_timer_state()
+        if not room.current_player:
+            return False
+
+        if not room.highest_bidder_franchise or room.current_bid <= 0.0:
+            return False
+
+        winning_franchise_id = room.highest_bidder_franchise["id"]
+        winning_price = room.current_bid
+
+        db = get_db_session()
+        try:
+            franchise = (
+                db.query(AuctionFranchise)
+                .filter(AuctionFranchise.id == winning_franchise_id)
+                .first()
+            )
+            reg = (
+                db.query(Registration)
+                .filter(Registration.id == room.current_player["id"])
+                .first()
+            )
+
+            if franchise and reg:
+                # Deduct winning bid from purse
+                franchise.purse_balance = round(
+                    franchise.purse_balance - winning_price, 2
+                )
+                reg.sold_to_franchise_id = franchise.id
+                reg.sold_price = winning_price
+                reg.auction_status = AuctionStatus.SOLD
+                db.commit()
+
+                sold_player = room.current_player
+                # Lock current lot and clear stage for next lot
+                room.current_player = None
+                room.highest_bidder_franchise = None
+                room.current_bid = 0.0
+                room.next_bid = 0.20
+                room.status = "SOLD"
+                room.active_warning = None
+                room.bid_history = []
+
+                sold_payload = {
+                    "player": sold_player,
+                    "franchise": {
+                        "id": franchise.id,
+                        "team_name": franchise.team_name,
+                        "team_short_code": franchise.team_short_code,
+                        "team_logo_url": franchise.team_logo_url,
+                        "new_purse_balance": franchise.purse_balance,
+                    },
+                    "winning_bid": winning_price,
+                    "auto_resolved": bool(auto_reason),
+                    "reason": auto_reason or "Player sold by host.",
+                }
+
+                all_franchises = get_auction_franchises(tournament_id, db)
+                franchises_dump = [
+                    f.model_dump() if hasattr(f, "model_dump") else f.dict()
+                    for f in all_franchises
+                ]
+
+                await auction_manager.broadcast(
+                    tournament_id,
+                    {
+                        "type": "PLAYER_SOLD",
+                        "data": sold_payload,
+                        "player": sold_player,
+                        "franchise": sold_payload["franchise"],
+                        "sold_price": winning_price,
+                        "franchises": franchises_dump,
+                        "auto_resolved": bool(auto_reason),
+                        "reason": auto_reason,
+                        "timer_phase": "idle",
+                        "timer_expires_at": None,
+                        "server_time": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+                return True
+        finally:
+            db.close()
+    return False
+
+
+async def execute_mark_unsold(tournament_id: int, auto_reason: Optional[str] = None) -> bool:
+    room = auction_manager.get_room(tournament_id)
+    async with room.lock:
+        room.reset_timer_state()
+        if not room.current_player:
+            return False
+
+        db = get_db_session()
+        try:
+            reg = (
+                db.query(Registration)
+                .filter(Registration.id == room.current_player["id"])
+                .first()
+            )
+            if reg:
+                reg.auction_status = AuctionStatus.UNSOLD
+                db.commit()
+
+            unsold_player = room.current_player
+            room.current_player = None
+            room.status = "UNSOLD"
+            room.highest_bidder_franchise = None
+            room.current_bid = 0.0
+            room.next_bid = 0.20
+            room.active_warning = None
+            room.bid_history = []
+
+            await auction_manager.broadcast(
+                tournament_id,
+                {
+                    "type": "PLAYER_UNSOLD",
+                    "player": unsold_player,
+                    "auto_resolved": bool(auto_reason),
+                    "reason": auto_reason or "Player marked unsold.",
+                    "timer_phase": "idle",
+                    "timer_expires_at": None,
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            return True
+        finally:
+            db.close()
+    return False
 
 
 # ==========================================================================
@@ -849,7 +1154,23 @@ async def auction_websocket_endpoint(
             finally:
                 db.close()
 
-    await auction_manager.connect(websocket, tournament_id, user_info)
+    db = get_db_session()
+    try:
+        all_franchises = get_auction_franchises(tournament_id, db)
+        franchises_dump = [
+            f.model_dump() if hasattr(f, "model_dump") else f.dict()
+            for f in all_franchises
+        ]
+        tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+        if tourney:
+            room = auction_manager.get_room(tournament_id)
+            room.auto_timer_enabled = getattr(tourney, "auto_timer_enabled", True)
+            room.no_bid_unsold_seconds = getattr(tourney, "no_bid_unsold_seconds", 30) or 30
+            room.bid_gap_seconds = getattr(tourney, "bid_gap_seconds", 60) or 60
+    finally:
+        db.close()
+
+    await auction_manager.connect(websocket, tournament_id, user_info, franchises=franchises_dump)
     room = auction_manager.get_room(tournament_id)
 
     try:
@@ -1005,7 +1326,10 @@ async def auction_websocket_endpoint(
                         }
                         room.bid_history.append(bid_log)
 
-                        # Broadcast instant real-time bid event with all redundant keys
+                        # Start / Reset server-authoritative bid gap timer (default 60s)
+                        room.start_bid_gap_timer(handle_timer_expiration)
+
+                        # Broadcast instant real-time bid event with all redundant keys and timer fields
                         await auction_manager.broadcast(
                             tournament_id,
                             {
@@ -1017,6 +1341,9 @@ async def auction_websocket_endpoint(
                                 "highest_bidder": room.highest_bidder_franchise,
                                 "franchise": room.highest_bidder_franchise,
                                 "bid_history": room.bid_history[-20:],
+                                "timer_phase": room.timer_phase,
+                                "timer_expires_at": room.timer_expires_at,
+                                "server_time": datetime.now(timezone.utc).isoformat(),
                             },
                         )
                     finally:
@@ -1075,6 +1402,9 @@ async def auction_websocket_endpoint(
                         reg.auction_status = AuctionStatus.IN_AUCTION
                         db.commit()
 
+                        # Start server-authoritative opening timer (default 30s)
+                        room.start_opening_timer(handle_timer_expiration)
+
                     await auction_manager.broadcast(
                         tournament_id,
                         {
@@ -1082,6 +1412,9 @@ async def auction_websocket_endpoint(
                             "player": room.current_player,
                             "base_price": base,
                             "next_bid": room.next_bid,
+                            "timer_phase": room.timer_phase,
+                            "timer_expires_at": room.timer_expires_at,
+                            "server_time": datetime.now(timezone.utc).isoformat(),
                         },
                     )
                 finally:
@@ -1147,85 +1480,12 @@ async def auction_websocket_endpoint(
             elif action == "MARK_SOLD":
                 if user_role != "HOST":
                     continue
-
-                async with room.lock:
-                    if not room.current_player:
-                        await websocket.send_json({
-                            "type": "COMMAND_REJECTED",
-                            "reason": "No player on block to sell.",
-                        })
-                        continue
-
-                    if not room.highest_bidder_franchise or room.current_bid <= 0.0:
-                        await websocket.send_json({
-                            "type": "COMMAND_REJECTED",
-                            "reason": "Cannot sell: No bids have been placed on this player.",
-                        })
-                        continue
-
-                    winning_franchise_id = room.highest_bidder_franchise["id"]
-                    winning_price = room.current_bid
-
-                    db = get_db_session()
-                    try:
-                        franchise = (
-                            db.query(AuctionFranchise)
-                            .filter(AuctionFranchise.id == winning_franchise_id)
-                            .first()
-                        )
-                        reg = (
-                            db.query(Registration)
-                            .filter(Registration.id == room.current_player["id"])
-                            .first()
-                        )
-
-                        if franchise and reg:
-                            # Deduct winning bid from purse
-                            franchise.purse_balance = round(
-                                franchise.purse_balance - winning_price, 2
-                            )
-                            reg.sold_to_franchise_id = franchise.id
-                            reg.sold_price = winning_price
-                            reg.auction_status = AuctionStatus.SOLD
-                            db.commit()
-
-                            sold_player = room.current_player
-                            # Lock current lot and clear stage for next lot
-                            room.current_player = None
-                            room.highest_bidder_franchise = None
-                            room.current_bid = 0.0
-                            room.next_bid = 0.20
-                            room.status = "SOLD"
-                            room.active_warning = None
-                            room.bid_history = []
-
-                            sold_payload = {
-                                "player": sold_player,
-                                "franchise": {
-                                    "id": franchise.id,
-                                    "team_name": franchise.team_name,
-                                    "team_short_code": franchise.team_short_code,
-                                    "team_logo_url": franchise.team_logo_url,
-                                    "new_purse_balance": franchise.purse_balance,
-                                },
-                                "winning_bid": winning_price,
-                            }
-
-                            all_franchises = get_auction_franchises(tournament_id, db)
-
-                            await auction_manager.broadcast(
-                                tournament_id,
-                                {
-                                    "type": "PLAYER_SOLD",
-                                    "data": sold_payload,
-                                    "player": sold_player,
-                                    "franchise": sold_payload["franchise"],
-                                    "sold_price": winning_price,
-                                    "franchises": [f.model_dump() if hasattr(f, "model_dump") else f.dict() for f in all_franchises],
-                                },
-                            )
-                    finally:
-                        db.close()
+                success = await execute_mark_sold(tournament_id)
+                if not success:
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Cannot sell: No active lot or no bids placed.",
+                    })
 
             # -------------------------------------------------------------
             # ACTION: MARK_UNSOLD (Pass player - Host only)
@@ -1233,46 +1493,71 @@ async def auction_websocket_endpoint(
             elif action == "MARK_UNSOLD":
                 if user_role != "HOST":
                     continue
+                success = await execute_mark_unsold(tournament_id)
+                if not success:
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "No active player on block to mark unsold.",
+                    })
 
+            # -------------------------------------------------------------
+            # ACTION: PAUSE_TIMER (Host only)
+            # -------------------------------------------------------------
+            elif action == "PAUSE_TIMER":
+                if user_role != "HOST":
+                    continue
                 async with room.lock:
-                    if not room.current_player:
-                        continue
-
-                    db = get_db_session()
-                    try:
-                        reg = (
-                            db.query(Registration)
-                            .filter(Registration.id == room.current_player["id"])
-                            .first()
-                        )
-                        if reg:
-                            reg.auction_status = AuctionStatus.UNSOLD
-                            db.commit()
-
-                        unsold_player = room.current_player
-                        room.current_player = None
-                        room.status = "UNSOLD"
-                        room.highest_bidder_franchise = None
-                        room.current_bid = 0.0
-                        room.next_bid = 0.20
-                        room.active_warning = None
-                        room.bid_history = []
-
+                    if room.pause_timer():
                         await auction_manager.broadcast(
                             tournament_id,
                             {
-                                "type": "PLAYER_UNSOLD",
-                                "player": unsold_player,
+                                "type": "TIMER_PAUSED",
+                                "timer_phase": room.timer_phase,
+                                "timer_remaining_paused_sec": room.timer_remaining_paused_sec,
+                                "server_time": datetime.now(timezone.utc).isoformat(),
                             },
                         )
-                    finally:
-                        db.close()
 
             # -------------------------------------------------------------
-            # ACTION: RESET_TIMER (No-op in manual mode)
+            # ACTION: RESUME_TIMER (Host only)
+            # -------------------------------------------------------------
+            elif action == "RESUME_TIMER":
+                if user_role != "HOST":
+                    continue
+                async with room.lock:
+                    if room.resume_timer(handle_timer_expiration):
+                        await auction_manager.broadcast(
+                            tournament_id,
+                            {
+                                "type": "TIMER_RESUMED",
+                                "timer_phase": room.timer_phase,
+                                "timer_expires_at": room.timer_expires_at,
+                                "server_time": datetime.now(timezone.utc).isoformat(),
+                            },
+                        )
+
+            # -------------------------------------------------------------
+            # ACTION: RESET_TIMER (Host only)
             # -------------------------------------------------------------
             elif action == "RESET_TIMER":
-                continue
+                if user_role != "HOST":
+                    continue
+                async with room.lock:
+                    if room.current_bid > 0 and room.highest_bidder_franchise:
+                        room.start_bid_gap_timer(handle_timer_expiration)
+                    elif room.current_player:
+                        room.start_opening_timer(handle_timer_expiration)
+                    else:
+                        room.reset_timer_state()
+                    await auction_manager.broadcast(
+                        tournament_id,
+                        {
+                            "type": "TIMER_RESUMED",
+                            "timer_phase": room.timer_phase,
+                            "timer_expires_at": room.timer_expires_at,
+                            "server_time": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
 
             # -------------------------------------------------------------
             # ACTION: FAN_REACTION (Any connected client)

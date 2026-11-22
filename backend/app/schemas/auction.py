@@ -164,6 +164,20 @@ class AuctionPlayerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AuctionSettingsUpdate(BaseModel):
+    auto_timer_enabled: Optional[bool] = None
+    no_bid_unsold_seconds: Optional[int] = Field(None, ge=5, le=300, description="Opening bid timeout in seconds")
+    bid_gap_seconds: Optional[int] = Field(None, ge=5, le=300, description="Thinking gap between bids in seconds")
+
+
+class AuctionSettingsResponse(BaseModel):
+    auto_timer_enabled: bool = True
+    no_bid_unsold_seconds: int = 30
+    bid_gap_seconds: int = 60
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class AuctionRoomState(BaseModel):
     tournament_id: int
     tournament_title: str
@@ -178,3 +192,12 @@ class AuctionRoomState(BaseModel):
     spectator_count: int = 0
     franchises: List[AuctionFranchiseResponse] = []
     bid_history: List[Dict[str, Any]] = []
+
+    # Configurable Server-Authoritative Timer State
+    auto_timer_enabled: bool = True
+    no_bid_unsold_seconds: int = 30
+    bid_gap_seconds: int = 60
+    timer_phase: str = "idle"  # "opening_bid", "bid_gap", "paused", "idle"
+    timer_expires_at: Optional[str] = None  # ISO UTC timestamp
+    timer_remaining_paused_sec: Optional[float] = None
+    server_time: Optional[str] = None

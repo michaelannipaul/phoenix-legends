@@ -35,6 +35,8 @@ import {
   UserSearchItem,
   StaffMember,
   StaffOverviewResponse,
+  AuctionSettings,
+  AuctionSettingsUpdatePayload,
 } from "@/types";
 
 
@@ -773,6 +775,50 @@ export const auctionApi = {
   async getAuctionState(tournamentId: number): Promise<AuctionRoomState> {
     const response = await apiClient.get<AuctionRoomState>(
       `/tournaments/${tournamentId}/auction/state`
+    );
+    return response.data;
+  },
+
+  /**
+   * Get auction timer & automation settings.
+   */
+  async getAuctionSettings(tournamentId: number): Promise<AuctionSettings> {
+    const response = await apiClient.get<AuctionSettings>(
+      `/tournaments/${tournamentId}/auction/settings`
+    );
+    return response.data;
+  },
+
+  /**
+   * Update auction timer & automation settings (Admin only).
+   */
+  async updateAuctionSettings(
+    tournamentId: number,
+    payload: AuctionSettingsUpdatePayload
+  ): Promise<AuctionSettings> {
+    const response = await apiClient.patch<AuctionSettings>(
+      `/admin/tournaments/${tournamentId}/auction/settings`,
+      payload
+    );
+    return response.data;
+  },
+
+  /**
+   * Pause the active auction timer (Admin only).
+   */
+  async pauseAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase: string; remaining_sec: number }> {
+    const response = await apiClient.post<{ status: string; timer_phase: string; remaining_sec: number }>(
+      `/admin/tournaments/${tournamentId}/auction/timer/pause`
+    );
+    return response.data;
+  },
+
+  /**
+   * Resume the active auction timer (Admin only).
+   */
+  async resumeAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase: string; remaining_sec: number }> {
+    const response = await apiClient.post<{ status: string; timer_phase: string; remaining_sec: number }>(
+      `/admin/tournaments/${tournamentId}/auction/timer/resume`
     );
     return response.data;
   },

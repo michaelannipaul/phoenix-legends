@@ -22,6 +22,10 @@ import {
   Eye,
   Award,
   ChevronDown,
+  Clock,
+  Pause,
+  Play,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { tournamentApi, auctionApi } from "@/lib/apiClient";
@@ -217,6 +221,11 @@ export default function LiveAuctionPage() {
   const [gavelStrikeCount, setGavelStrikeCount] = useState<number>(0);
   const [reactions, setReactions] = useState<Array<{ id: number; emoji: string; x: number }>>([]);
 
+  // Server-authoritative timer state & clock offset
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(0);
+  const serverClockOffsetRef = useRef<number>(0);
+  const lastTickAudioSecondRef = useRef<number>(-1);
+
   const socketRef = useRef<WebSocket | null>(null);
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -243,6 +252,37 @@ export default function LiveAuctionPage() {
     setSoundEnabled(nextSound);
   };
 
+  // Synchronized countdown loop
+  useEffect(() => {
+    const timerInterval = setInterval(() => {
+      if (!roomState || !roomState.current_player) {
+        setTimerSecondsLeft(0);
+        return;
+      }
+      const phase = roomState.timer_phase || "idle";
+      if (phase === "paused") {
+        const remaining = Math.max(0, Math.round(roomState.timer_remaining_paused_sec || 0));
+        setTimerSecondsLeft(remaining);
+        return;
+      }
+      if ((phase === "opening_bid" || phase === "bid_gap") && roomState.timer_expires_at) {
+        const expiryMs = Date.parse(roomState.timer_expires_at);
+        const currentServerMs = Date.now() + serverClockOffsetRef.current;
+        const diffSec = Math.max(0, (expiryMs - currentServerMs) / 1000);
+        const rounded = Math.round(diffSec);
+        setTimerSecondsLeft(rounded);
+        if (rounded <= 5 && rounded > 0 && lastTickAudioSecondRef.current !== rounded) {
+          lastTickAudioSecondRef.current = rounded;
+          sounds.playTick();
+        }
+        return;
+      }
+      setTimerSecondsLeft(roomState.timer_seconds || 0);
+    }, 250);
+
+    return () => clearInterval(timerInterval);
+  }, [roomState]);
+
   // Load Initial Tournament Metadata & Player Queue
   const loadInitialData = useCallback(async () => {
     if (isNaN(tournamentId)) return;
@@ -250,11 +290,24 @@ export default function LiveAuctionPage() {
       const tourney = await tournamentApi.getById(tournamentId);
       setTournament(tourney);
 
-      const [stateData, playersData] = await Promise.all([
+      const [stateData, playersData, franchisesData] = await Promise.all([
         auctionApi.getAuctionState(tournamentId),
         auctionApi.getPlayers(tournamentId),
+        auctionApi.getFranchises(tournamentId).catch(() => []),
       ]);
-      setRoomState(stateData);
+
+      const mergedFranchises = (stateData.franchises && stateData.franchises.length > 0)
+        ? stateData.franchises
+        : (franchisesData || []);
+
+      if (stateData.server_time) {
+        const serverMs = Date.parse(stateData.server_time);
+        if (!isNaN(serverMs)) {
+          serverClockOffsetRef.current = serverMs - Date.now();
+        }
+      }
+
+      setRoomState({ ...stateData, franchises: mergedFranchises });
       setAvailablePlayers(playersData);
     } catch (err) {
       console.error("[LiveAuction] Failed to load initial state:", err);
@@ -385,17 +438,66 @@ export default function LiveAuctionPage() {
     track_url?: string;
     is_playing?: boolean;
     track_title?: string;
+    timer_phase?: string;
+    timer_expires_at?: string | null;
+    timer_remaining_paused_sec?: number | null;
+    server_time?: string | null;
+    auto_timer_enabled?: boolean;
+    no_bid_unsold_seconds?: number;
+    bid_gap_seconds?: number;
   }) => {
+    if (msg.server_time) {
+      const serverMs = Date.parse(msg.server_time);
+      if (!isNaN(serverMs)) {
+        serverClockOffsetRef.current = serverMs - Date.now();
+      }
+    }
+
     switch (msg.type) {
       case "INIT_STATE": {
         const payload = msg.data || (msg as any).state || msg;
-        setRoomState(payload);
+        if (payload.server_time) {
+          const serverMs = Date.parse(payload.server_time);
+          if (!isNaN(serverMs)) {
+            serverClockOffsetRef.current = serverMs - Date.now();
+          }
+        }
+        setRoomState((prev) => {
+          const incomingFranchises = (payload.franchises && payload.franchises.length > 0)
+            ? payload.franchises
+            : prev?.franchises || [];
+          return {
+            ...payload,
+            franchises: incomingFranchises,
+          };
+        });
         if (payload.your_role) setUserRole(payload.your_role);
         if (payload.your_franchise) setMyFranchise(payload.your_franchise);
         if (payload.spectator_count) setSpectatorCount(payload.spectator_count);
         if (payload.viewers && Array.isArray(payload.viewers)) {
           setViewersList(payload.viewers);
         }
+        break;
+      }
+
+      case "ROOM_STATE": {
+        const payload = msg.data || (msg as any).state || msg;
+        if (payload.server_time) {
+          const serverMs = Date.parse(payload.server_time);
+          if (!isNaN(serverMs)) {
+            serverClockOffsetRef.current = serverMs - Date.now();
+          }
+        }
+        setRoomState((prev) => {
+          const incomingFranchises = (payload.franchises && payload.franchises.length > 0)
+            ? payload.franchises
+            : prev?.franchises || [];
+          return {
+            ...prev,
+            ...payload,
+            franchises: incomingFranchises,
+          };
+        });
         break;
       }
 
@@ -419,7 +521,11 @@ export default function LiveAuctionPage() {
               current_bid: 0.0,
               next_bid: nextB,
               highest_bidder_franchise: null,
-              timer_seconds: msg.seconds || msg.timer_seconds || 20,
+              timer_seconds: msg.seconds || msg.timer_seconds || 30,
+              timer_phase: msg.timer_phase || "opening_bid",
+              timer_expires_at: msg.timer_expires_at || null,
+              timer_remaining_paused_sec: null,
+              server_time: msg.server_time || null,
               bid_history: [],
             }
             : null
@@ -454,11 +560,58 @@ export default function LiveAuctionPage() {
             next_bid: nextBidVal,
             highest_bidder_franchise: (franchiseData as any) || prev.highest_bidder_franchise,
             bid_history: updatedHistory,
-            timer_seconds: 15,
+            timer_seconds: msg.bid_gap_seconds || prev.bid_gap_seconds || 60,
+            timer_phase: msg.timer_phase || "bid_gap",
+            timer_expires_at: msg.timer_expires_at || null,
+            timer_remaining_paused_sec: null,
+            server_time: msg.server_time || null,
           };
         });
         setGavelStrikeCount(0);
         sounds.playBidChime();
+        break;
+      }
+
+      case "TIMER_PAUSED": {
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                timer_phase: "paused",
+                timer_remaining_paused_sec: msg.timer_remaining_paused_sec ?? prev.timer_seconds,
+              }
+            : null
+        );
+        setBannerNotice("⏸ Auction Timer paused by host.");
+        break;
+      }
+
+      case "TIMER_RESUMED": {
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                timer_phase: msg.timer_phase || "bid_gap",
+                timer_expires_at: msg.timer_expires_at || prev.timer_expires_at,
+                timer_remaining_paused_sec: null,
+              }
+            : null
+        );
+        setBannerNotice("▶ Auction Timer resumed.");
+        break;
+      }
+
+      case "SETTINGS_UPDATED": {
+        setRoomState((prev) =>
+          prev
+            ? {
+                ...prev,
+                auto_timer_enabled: msg.auto_timer_enabled ?? prev.auto_timer_enabled,
+                no_bid_unsold_seconds: msg.no_bid_unsold_seconds ?? prev.no_bid_unsold_seconds,
+                bid_gap_seconds: msg.bid_gap_seconds ?? prev.bid_gap_seconds,
+              }
+            : null
+        );
         break;
       }
 
@@ -482,7 +635,9 @@ export default function LiveAuctionPage() {
               ...prev,
               current_player: player,
               status: "SOLD",
-              franchises: msg.franchises || prev.franchises,
+              franchises: (msg.franchises && msg.franchises.length > 0) ? msg.franchises : prev.franchises,
+              timer_phase: "idle",
+              timer_expires_at: null,
             }
             : null
         );
@@ -506,6 +661,8 @@ export default function LiveAuctionPage() {
               current_bid: 0,
               highest_bidder_franchise: null,
               bid_history: [],
+              timer_phase: "idle",
+              timer_expires_at: null,
             }
             : null
         );
@@ -518,9 +675,6 @@ export default function LiveAuctionPage() {
       case "TIMER_TICK": {
         const sec = msg.seconds ?? msg.timer_seconds ?? 0;
         setRoomState((prev) => (prev ? { ...prev, timer_seconds: sec } : null));
-        if (sec <= 5 && sec > 0) {
-          sounds.playTick();
-        }
         break;
       }
 
@@ -582,42 +736,50 @@ export default function LiveAuctionPage() {
         const found = franchises.find((f) => f.id === selectedAdminFranchiseId);
         if (found) return found;
       }
-      if (myFranchise) {
-        const live = franchises.find((f) => f.id === myFranchise.id);
-        if (live) return live;
-      }
       if (user) {
         const owned = franchises.find((f) => f.owner_id === user.id);
         if (owned) return owned;
       }
+      if (myFranchise) {
+        const live = franchises.find((f) => f.id === myFranchise.id);
+        if (live) return live;
+      }
       return franchises[0];
     }
 
-    // Executive: strictly their franchise (only if active executive/admin)
+    // Captain: strictly their assigned franchise (only if active executive/admin)
     if (!hasExecutivePrivilege) return null;
 
+    if (user) {
+      const owned = franchises.find((f) => f.owner_id === user.id);
+      if (owned) return owned;
+    }
     if (myFranchise) {
       const live = franchises.find((f) => f.id === myFranchise.id);
       if (live) return live;
       return myFranchise;
     }
-    if (user) {
-      const owned = franchises.find((f) => f.owner_id === user.id);
-      if (owned) return owned;
-    }
-    return franchises[0] || null;
+    return null;
   }, [roomState?.franchises, isUserAdmin, hasExecutivePrivilege, selectedAdminFranchiseId, myFranchise, user]);
+
+  // Real-time check if current user's franchise holds the leading bid
+  const isHighestBidder = Boolean(
+    effectiveFranchise?.id &&
+    highestFranchise?.id &&
+    highestFranchise.id === effectiveFranchise.id &&
+    currentBid > 0
+  );
 
   // Determine whether current user can submit a bid
   const canBid = useMemo(() => {
     if (isUserSpectator) return false;
     if (!activePlayer || activePlayer.auction_status === "SOLD") return false;
     if (!effectiveFranchise) return false;
-    // Cannot bid against self if already highest bidder
-    if (highestFranchise && highestFranchise.id === effectiveFranchise.id) return false;
+    // Cannot bid against self if already highest bidder and lot has active bids
+    if (isHighestBidder) return false;
     // Check purse balance
     return (effectiveFranchise.purse_balance || 0) >= nextCalculatedBid;
-  }, [isUserSpectator, activePlayer, effectiveFranchise, highestFranchise, nextCalculatedBid]);
+  }, [isUserSpectator, activePlayer, effectiveFranchise, isHighestBidder, nextCalculatedBid]);
 
   // Place Bid (Admin / Executive Franchise Owner)
   const handlePlaceBid = () => {
@@ -635,6 +797,22 @@ export default function LiveAuctionPage() {
       payload.franchise_id = effectiveFranchise.id;
     }
     sendWsAction("PLACE_BID", payload);
+  };
+
+  // Host: Toggle Timer Pause/Resume (Admin only)
+  const handleToggleTimerPause = async () => {
+    if (!isUserAdmin) return;
+    if (roomState?.timer_phase === "paused") {
+      sendWsAction("RESUME_TIMER");
+      try {
+        await auctionApi.resumeAuctionTimer(tournamentId);
+      } catch { }
+    } else {
+      sendWsAction("PAUSE_TIMER");
+      try {
+        await auctionApi.pauseAuctionTimer(tournamentId);
+      } catch { }
+    }
   };
 
   // Host: Start Player on block (Admin only)
@@ -845,13 +1023,19 @@ export default function LiveAuctionPage() {
               </span>
             </div>
 
-            {/* Audio Indicator */}
-            <div
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-800 bg-neutral-900/80 text-neutral-400"
-              title="Audio Effects"
+            {/* Audio Toggle Button */}
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all cursor-pointer ${
+                soundEnabled
+                  ? "border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:text-white hover:border-amber-500/50"
+                  : "border-red-500/30 bg-red-950/40 text-red-400 hover:border-red-500"
+              }`}
+              title={soundEnabled ? "Mute Auction Sound Effects" : "Unmute Auction Sound Effects"}
             >
-              <Volume2 className="h-4 w-4" />
-            </div>
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
 
             {/* Admin Console Trigger (Admin only) */}
             {isUserAdmin && tournament && (
@@ -876,6 +1060,79 @@ export default function LiveAuctionPage() {
 
       {/* Main Theater Mode Stage */}
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {/* Horizontal Franchise Purses Strip */}
+        {roomState?.franchises && roomState.franchises.length > 0 && (
+          <div className="mb-6 rounded-2xl border border-neutral-800/80 bg-[#0d0d14]/90 p-3.5 shadow-xl backdrop-blur-md">
+            <div className="flex items-center justify-between mb-2.5 px-1">
+              <div className="flex items-center gap-2">
+                <Coins className="h-4 w-4 text-emerald-400" />
+                <span className="text-xs font-black uppercase tracking-wider text-neutral-300">
+                  Franchise Purses ({roomState.franchises.length})
+                </span>
+              </div>
+              <span className="text-[10px] text-neutral-500 font-mono">
+                Real-Time Floor Cap
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-neutral-800">
+              {roomState.franchises.map((f) => {
+                const isLeading = highestFranchise && highestFranchise.id === f.id && currentBid > 0;
+                const isEffective = effectiveFranchise && effectiveFranchise.id === f.id;
+                return (
+                  <div
+                    key={f.id}
+                    className={`flex items-center gap-3 shrink-0 rounded-xl px-3.5 py-2.5 transition-all ${
+                      isLeading
+                        ? "border-2 border-amber-500 bg-amber-500/10 shadow-[0_0_20px_rgba(245,158,11,0.25)]"
+                        : isEffective
+                          ? "border border-amber-500/50 bg-neutral-900/90 ring-1 ring-amber-500/20"
+                          : "border border-neutral-800 bg-neutral-900/50 hover:border-neutral-700"
+                    }`}
+                  >
+                    <div
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg font-mono text-xs font-black shrink-0 ${
+                        isLeading
+                          ? "bg-amber-500 text-black shadow-lg shadow-amber-500/40"
+                          : "bg-neutral-800 text-amber-400 border border-neutral-700"
+                      }`}
+                    >
+                      {f.team_short_code}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-white truncate max-w-[130px]">
+                          {f.team_name}
+                        </span>
+                        {isLeading && (
+                          <span className="rounded bg-amber-500 px-1 py-0.2 text-[8px] font-black uppercase tracking-wider text-black">
+                            Leading
+                          </span>
+                        )}
+                        {isEffective && !isLeading && (
+                          <span className="rounded bg-neutral-800 border border-neutral-700 px-1 py-0.2 text-[8px] font-bold uppercase tracking-wider text-neutral-300">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] mt-0.5">
+                        <span className="font-mono font-black text-emerald-400">
+                          ₹{Number(f.purse_balance).toFixed(2)} Cr
+                        </span>
+                        <span className="text-neutral-500">&bull;</span>
+                        <span className="text-neutral-400">
+                          Squad: {f.players_count || 0}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* ================================================================= */}
           {/* CENTER STAGE: Player on the Block (7 Columns on Desktop) */}
@@ -888,14 +1145,93 @@ export default function LiveAuctionPage() {
               <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-amber-500/10 blur-3xl" />
               <div className="pointer-events-none absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-orange-600/10 blur-3xl" />
 
-              {/* Status Header */}
-              <div className="flex items-center justify-between border-b border-neutral-800/80 pb-4">
-                <div className="flex items-center gap-2">
-                  <Flame className="h-5 w-5 text-amber-500 animate-pulse" />
-                  <span className="text-xs font-bold uppercase tracking-widest text-neutral-400">
-                    {activePlayer ? "CURRENT LOT ON STAGE" : "WAITING FOR NEXT LOT"}
-                  </span>
+              {/* Status Header & Live Countdown Bar */}
+              <div className="border-b border-neutral-800/80 pb-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Flame className="h-5 w-5 text-amber-500 animate-pulse" />
+                    <span className="text-xs font-bold uppercase tracking-widest text-neutral-400">
+                      {activePlayer ? "CURRENT LOT ON STAGE" : "WAITING FOR NEXT LOT"}
+                    </span>
+                  </div>
+
+                  {/* Countdown Badge if lot is active */}
+                  {activePlayer && roomState?.auto_timer_enabled !== false && (
+                    <div
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-mono font-black ${
+                        roomState?.timer_phase === "paused"
+                          ? "border border-yellow-500/40 bg-yellow-500/10 text-yellow-400 shadow-lg shadow-yellow-500/10"
+                          : timerSecondsLeft <= 10
+                            ? "border border-red-500/60 bg-red-950/60 text-red-400 animate-pulse shadow-lg shadow-red-500/20"
+                            : timerSecondsLeft <= 15
+                              ? "border border-amber-500/50 bg-amber-950/50 text-amber-400"
+                              : "border border-emerald-500/40 bg-emerald-950/40 text-emerald-400"
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>
+                        {roomState?.timer_phase === "paused"
+                          ? "PAUSED"
+                          : `00:${String(timerSecondsLeft).padStart(2, "0")}`}
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                {/* Broadcast-ready animated countdown bar */}
+                {activePlayer && roomState?.auto_timer_enabled !== false && roomState?.timer_phase && roomState.timer_phase !== "idle" && (
+                  <div className="mt-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider">
+                      <span
+                        className={`flex items-center gap-1.5 ${
+                          roomState.timer_phase === "paused"
+                            ? "text-yellow-400"
+                            : timerSecondsLeft <= 10
+                              ? "text-red-400 animate-pulse"
+                              : timerSecondsLeft <= 15
+                                ? "text-amber-400"
+                                : "text-emerald-400"
+                        }`}
+                      >
+                        {roomState.timer_phase === "paused"
+                          ? "⏸ Auto-Timer Paused By Host"
+                          : roomState.timer_phase === "opening_bid"
+                            ? "Opening Bid Window (Auto-Unsold on Expiry)"
+                            : "Thinking / Counter-Bid Window (Auto-Sold on Expiry)"}
+                      </span>
+                      <span className="font-mono text-xs font-black text-neutral-400">
+                        {timerSecondsLeft}s remaining
+                      </span>
+                    </div>
+
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-900 border border-neutral-800">
+                      <div
+                        className={`h-full transition-all duration-300 ease-linear rounded-full ${
+                          roomState.timer_phase === "paused"
+                            ? "bg-yellow-500"
+                            : timerSecondsLeft <= 10
+                              ? "bg-gradient-to-r from-red-600 via-rose-500 to-red-600 animate-pulse"
+                              : timerSecondsLeft <= 15
+                                ? "bg-gradient-to-r from-amber-500 to-orange-500"
+                                : "bg-gradient-to-r from-emerald-500 via-teal-400 to-amber-500"
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              (timerSecondsLeft /
+                                ((roomState.timer_phase === "opening_bid"
+                                  ? roomState.no_bid_unsold_seconds || 30
+                                  : roomState.bid_gap_seconds || 60) || 60)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Player Card Details - Ultimate Team Style */}
@@ -989,11 +1325,11 @@ export default function LiveAuctionPage() {
                           <span className="text-neutral-500">|</span>
                         </div>
                       )}
-                      {/* Admin Franchise Switcher (if Admin wishes to bid as another franchise) */}
-                      {isUserAdmin && roomState?.franchises && roomState.franchises.length > 1 && (
+                      {/* Admin Proxy Bidding: Switcher with live balance */}
+                      {isUserAdmin && roomState?.franchises && roomState.franchises.length > 0 && (
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] uppercase font-bold text-neutral-500">
-                            Team:
+                          <span className="text-[10px] uppercase font-bold text-neutral-400">
+                            Bid On Behalf Of:
                           </span>
                           <select
                             value={effectiveFranchise?.id || ""}
@@ -1002,11 +1338,11 @@ export default function LiveAuctionPage() {
                                 e.target.value ? parseInt(e.target.value, 10) : null
                               )
                             }
-                            className="rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] font-bold text-neutral-200 focus:border-amber-500 focus:outline-none"
+                            className="rounded-lg border border-amber-500/40 bg-neutral-900 px-2.5 py-1 text-xs font-bold text-white focus:border-amber-500 focus:outline-none"
                           >
                             {roomState.franchises.map((f) => (
                               <option key={f.id} value={f.id}>
-                                {f.team_short_code} ({f.team_name})
+                                {f.team_short_code} ({f.team_name}) &bull; ₹{Number(f.purse_balance).toFixed(2)} Cr
                               </option>
                             ))}
                           </select>
@@ -1033,14 +1369,16 @@ export default function LiveAuctionPage() {
                     <span className="text-xs font-black uppercase tracking-widest opacity-80">
                       {!activePlayer
                         ? "LOT NOT ACTIVE"
-                        : highestFranchise?.id === effectiveFranchise?.id
+                        : isHighestBidder
                           ? "YOU HOLD THE HIGHEST BID"
                           : effectiveFranchise && (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
                             ? "INSUFFICIENT PURSE BALANCE"
-                            : "TAP TO SUBMIT BID"}
+                            : currentBid === 0
+                              ? "SUBMIT OPENING BID"
+                              : "TAP TO SUBMIT COUNTER-BID"}
                     </span>
                     <span className="mt-1 font-mono text-3xl font-black tracking-tight sm:text-4xl">
-                      BID {nextCalculatedBid.toFixed(2)} Cr
+                      BID ₹{nextCalculatedBid.toFixed(2)} Cr
                     </span>
                     <span className="text-[10px] font-semibold opacity-70 mt-1">
                       {currentBid > 0
@@ -1053,10 +1391,12 @@ export default function LiveAuctionPage() {
                     <p className="text-center text-xs text-amber-400/80 flex items-center justify-center gap-1">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       {!effectiveFranchise
-                        ? "No franchise registered in tournament."
+                        ? (roomState?.franchises && roomState.franchises.length > 0
+                            ? "Select a franchise to bid on behalf of above."
+                            : "No franchises registered in tournament.")
                         : (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
                           ? `Insufficient purse balance (Available: ₹${effectiveFranchise.purse_balance?.toFixed(2)} Cr, Needed: ₹${nextCalculatedBid.toFixed(2)} Cr)`
-                          : highestFranchise?.id === effectiveFranchise.id
+                          : isHighestBidder
                             ? "You currently lead this lot."
                             : "Bidding not available at this moment."}
                     </p>
@@ -1158,6 +1498,55 @@ export default function LiveAuctionPage() {
                         title="Mark player unsold"
                       >
                         Mark Unsold
+                      </button>
+                    </div>
+
+                    {/* Server-Authoritative Timer Controls */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-800/80 sm:col-span-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleTimerPause}
+                        disabled={!activePlayer}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
+                          roomState?.timer_phase === "paused"
+                            ? "border-emerald-500/50 bg-emerald-950/60 text-emerald-400 hover:bg-emerald-900/60"
+                            : "border-yellow-500/50 bg-yellow-950/40 text-yellow-300 hover:bg-yellow-900/40"
+                        } disabled:opacity-40 disabled:cursor-not-allowed`}
+                      >
+                        {roomState?.timer_phase === "paused" ? (
+                          <>
+                            <Play className="h-3.5 w-3.5" />
+                            <span>Resume Timer</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-3.5 w-3.5" />
+                            <span>Pause Timer</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sendWsAction("RESET_TIMER");
+                          setBannerNotice("Timer reset to opening window.");
+                        }}
+                        disabled={!activePlayer}
+                        className="rounded-xl border border-neutral-700 bg-neutral-800/80 px-3 py-2 text-xs font-medium text-neutral-300 hover:bg-neutral-700 disabled:opacity-40 cursor-pointer"
+                        title="Reset countdown timer for current lot"
+                      >
+                        Reset Timer
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsAdminModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                        title="Open Timer Settings"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        <span>Timer Settings</span>
                       </button>
                     </div>
                   </div>

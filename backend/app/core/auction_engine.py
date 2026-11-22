@@ -20,6 +20,7 @@ Implements:
 
 import asyncio
 import logging
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Set, Optional, Any, List
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
@@ -78,6 +79,127 @@ class AuctionRoom:
         self.bid_history: List[Dict[str, Any]] = []
         self.recent_events: List[Dict[str, Any]] = []
 
+        # Server-Authoritative Timers (Default: 30s opening, 60s bid gap)
+        self.auto_timer_enabled: bool = True
+        self.no_bid_unsold_seconds: int = 30
+        self.bid_gap_seconds: int = 60
+        self.timer_phase: str = "idle"  # "opening_bid", "bid_gap", "paused", "idle"
+        self.timer_expires_at: Optional[str] = None  # ISO UTC timestamp
+        self.timer_remaining_paused_sec: Optional[float] = None
+        self.timer_task: Optional[asyncio.Task] = None
+
+    def cancel_timer(self):
+        """Cancels active timer task."""
+        if self.timer_task and not self.timer_task.done():
+            self.timer_task.cancel()
+        self.timer_task = None
+
+    def reset_timer_state(self):
+        """Stops timer and resets phase to idle."""
+        self.cancel_timer()
+        self.timer_phase = "idle"
+        self.timer_expires_at = None
+        self.timer_remaining_paused_sec = None
+
+    def start_opening_timer(self, on_expire_callback):
+        """
+        Starts countdown for opening bid (default 30s).
+        If no bid arrives before expiry, on_expire_callback triggers auto-unsold.
+        """
+        self.cancel_timer()
+        if not self.auto_timer_enabled:
+            self.reset_timer_state()
+            return
+
+        duration = max(5, int(self.no_bid_unsold_seconds))
+        now = datetime.now(timezone.utc)
+        self.timer_phase = "opening_bid"
+        self.timer_expires_at = (now + timedelta(seconds=duration)).isoformat()
+        self.timer_remaining_paused_sec = None
+
+        async def _run():
+            try:
+                await asyncio.sleep(duration)
+                await on_expire_callback(self.tournament_id, "opening_bid")
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error(f"Error in opening bid timer: {e}", exc_info=True)
+
+        self.timer_task = asyncio.create_task(_run())
+
+    def start_bid_gap_timer(self, on_expire_callback):
+        """
+        Starts / resets thinking gap countdown after a bid (default 60s).
+        If no counter-bid arrives before expiry, on_expire_callback triggers auto-sold.
+        """
+        self.cancel_timer()
+        if not self.auto_timer_enabled:
+            self.reset_timer_state()
+            return
+
+        duration = max(5, int(self.bid_gap_seconds))
+        now = datetime.now(timezone.utc)
+        self.timer_phase = "bid_gap"
+        self.timer_expires_at = (now + timedelta(seconds=duration)).isoformat()
+        self.timer_remaining_paused_sec = None
+
+        async def _run():
+            try:
+                await asyncio.sleep(duration)
+                await on_expire_callback(self.tournament_id, "bid_gap")
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error(f"Error in bid gap timer: {e}", exc_info=True)
+
+        self.timer_task = asyncio.create_task(_run())
+
+    def pause_timer(self) -> bool:
+        """
+        Freezes timer in place and calculates remaining seconds.
+        """
+        if self.timer_phase not in ("opening_bid", "bid_gap") or not self.timer_expires_at:
+            return False
+        try:
+            expires = datetime.fromisoformat(self.timer_expires_at)
+            now = datetime.now(timezone.utc)
+            rem = (expires - now).total_seconds()
+            self.timer_remaining_paused_sec = max(0.0, round(rem, 1))
+        except Exception:
+            self.timer_remaining_paused_sec = 0.0
+
+        self.cancel_timer()
+        self.timer_phase = "paused"
+        self.timer_expires_at = None
+        return True
+
+    def resume_timer(self, on_expire_callback) -> bool:
+        """
+        Resumes a paused timer with the saved remaining seconds.
+        """
+        if self.timer_phase != "paused" or self.timer_remaining_paused_sec is None:
+            return False
+
+        remaining = max(1.0, float(self.timer_remaining_paused_sec))
+        now = datetime.now(timezone.utc)
+        self.timer_expires_at = (now + timedelta(seconds=remaining)).isoformat()
+        phase = "bid_gap" if (self.current_bid > 0 and self.highest_bidder_franchise) else "opening_bid"
+        self.timer_phase = phase
+        self.timer_remaining_paused_sec = None
+
+        async def _run():
+            try:
+                await asyncio.sleep(remaining)
+                await on_expire_callback(self.tournament_id, phase)
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error(f"Error in resumed timer: {e}", exc_info=True)
+
+        self.timer_task = asyncio.create_task(_run())
+        return True
+
     def get_spectator_count(self) -> int:
         return len(self.connections)
 
@@ -102,6 +224,13 @@ class AuctionRoom:
             "spectator_count": self.get_spectator_count(),
             "viewers": self.get_viewers(),
             "bid_history": self.bid_history[-20:],
+            "auto_timer_enabled": self.auto_timer_enabled,
+            "no_bid_unsold_seconds": self.no_bid_unsold_seconds,
+            "bid_gap_seconds": self.bid_gap_seconds,
+            "timer_phase": self.timer_phase,
+            "timer_expires_at": self.timer_expires_at,
+            "timer_remaining_paused_sec": self.timer_remaining_paused_sec,
+            "server_time": datetime.now(timezone.utc).isoformat(),
         }
 
 
@@ -119,7 +248,13 @@ class AuctionConnectionManager:
             self.rooms[tournament_id] = AuctionRoom(tournament_id)
         return self.rooms[tournament_id]
 
-    async def connect(self, websocket: WebSocket, tournament_id: int, user_info: Dict[str, Any]):
+    async def connect(
+        self,
+        websocket: WebSocket,
+        tournament_id: int,
+        user_info: Dict[str, Any],
+        franchises: Optional[List[Dict[str, Any]]] = None,
+    ):
         await websocket.accept()
         room = self.get_room(tournament_id)
         room.connections.add(websocket)
@@ -130,7 +265,10 @@ class AuctionConnectionManager:
         )
         # Send initial room state directly to the connecting client first
         state_dict = room.to_dict()
-        await websocket.send_json({
+        if franchises is not None:
+            state_dict["franchises"] = franchises
+
+        init_payload = jsonable_encoder({
             "type": "INIT_STATE",
             "role": user_info.get("role", "SPECTATOR"),
             "your_role": user_info.get("role", "SPECTATOR"),
@@ -140,10 +278,12 @@ class AuctionConnectionManager:
                 "team_name": user_info.get("franchise_name"),
                 "team_short_code": user_info.get("franchise_code"),
             } if user_info.get("franchise_id") else None,
+            "franchises": franchises or [],
             "state": state_dict,
             "data": state_dict,
             "viewers": room.get_viewers(),
         })
+        await websocket.send_json(init_payload)
 
         # Broadcast updated spectator count and viewers list to all connected clients
         await self.broadcast(

@@ -20,6 +20,7 @@ import {
   UserCheck,
   UserX,
   RotateCw,
+  Clock,
 } from "lucide-react";
 import { auctionApi } from "@/lib/apiClient";
 import {
@@ -43,13 +44,19 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
   tournament,
   onSuccess,
 }) => {
-  const [activeTab, setActiveTab] = useState<"players" | "franchises">("players");
+  const [activeTab, setActiveTab] = useState<"players" | "franchises" | "settings">("players");
   const [players, setPlayers] = useState<AuctionPlayer[]>([]);
   const [franchises, setFranchises] = useState<AuctionFranchise[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Auction Timer Settings state
+  const [autoTimerEnabled, setAutoTimerEnabled] = useState<boolean>(true);
+  const [noBidUnsoldSeconds, setNoBidUnsoldSeconds] = useState<number>(30);
+  const [bidGapSeconds, setBidGapSeconds] = useState<number>(60);
+  const [savingSettings, setSavingSettings] = useState<boolean>(false);
 
   // Filters for players
   const [tierFilter, setTierFilter] = useState<string>("ALL");
@@ -119,17 +126,46 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
     try {
       setLoading(true);
       setErrorMsg(null);
-      const [playersData, franchisesData] = await Promise.all([
+      const [playersData, franchisesData, settingsData] = await Promise.all([
         auctionApi.getPlayers(tournament.id),
         auctionApi.getFranchises(tournament.id),
+        auctionApi.getAuctionSettings(tournament.id).catch(() => null),
       ]);
       setPlayers(playersData);
       setFranchises(franchisesData);
+      if (settingsData) {
+        setAutoTimerEnabled(settingsData.auto_timer_enabled ?? true);
+        setNoBidUnsoldSeconds(settingsData.no_bid_unsold_seconds ?? 30);
+        setBidGapSeconds(settingsData.bid_gap_seconds ?? 60);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to load auction data";
       setErrorMsg(msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    try {
+      setSavingSettings(true);
+      setErrorMsg(null);
+      const updated = await auctionApi.updateAuctionSettings(tournament.id, {
+        auto_timer_enabled: autoTimerEnabled,
+        no_bid_unsold_seconds: Number(noBidUnsoldSeconds),
+        bid_gap_seconds: Number(bidGapSeconds),
+      });
+      setAutoTimerEnabled(updated.auto_timer_enabled);
+      setNoBidUnsoldSeconds(updated.no_bid_unsold_seconds);
+      setBidGapSeconds(updated.bid_gap_seconds);
+      setSuccessMsg("Auction timer settings saved successfully!");
+      setTimeout(() => setSuccessMsg(null), 3500);
+      if (onSuccess) onSuccess();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to update timer settings";
+      setErrorMsg(msg);
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -377,6 +413,18 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
               <Shield className="h-4 w-4" />
               <span>Franchises & Purses ({franchises.length})</span>
             </button>
+
+            <button
+              onClick={() => setActiveTab("settings")}
+              className={`flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition-all ${
+                activeTab === "settings"
+                  ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                  : "text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              <Clock className="h-4 w-4" />
+              <span>Timers & Rules</span>
+            </button>
           </div>
 
           {activeTab === "players" && (
@@ -397,6 +445,20 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>{saving ? "Saving..." : "Save All Classifications"}</span>
+              </button>
+            </div>
+          )}
+
+          {activeTab === "settings" && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSaveSettings}
+                disabled={savingSettings}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-bold text-black shadow-lg shadow-amber-500/25 transition-all hover:bg-amber-400 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingSettings ? "Saving Settings..." : "Save Timer Rules"}</span>
               </button>
             </div>
           )}
@@ -976,6 +1038,105 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                       ))}
                     </div>
                   )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "settings" && (
+            <div className="max-w-2xl mx-auto space-y-6 py-4">
+              <div className="rounded-2xl border border-neutral-800 bg-[#121218] p-6 shadow-xl space-y-6">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Clock className="h-5 w-5 text-amber-400" />
+                    Server-Authoritative Auction Timers
+                  </h3>
+                  <p className="mt-1 text-xs text-neutral-400">
+                    Configure automated unsold timeouts and thinking windows for counter-bids. When enabled, the backend server automatically counts down and marks players unsold or sold if time runs out.
+                  </p>
+                </div>
+
+                {/* Auto Timer Toggle */}
+                <div className="flex items-center justify-between rounded-xl border border-neutral-800/80 bg-neutral-900/60 p-4">
+                  <div>
+                    <span className="text-sm font-bold text-white block">
+                      Enable Automated Countdown Timers
+                    </span>
+                    <span className="text-xs text-neutral-400">
+                      When enabled, timers start automatically on bringing a player to the block and reset after each new bid.
+                    </span>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoTimerEnabled}
+                      onChange={(e) => setAutoTimerEnabled(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                  </label>
+                </div>
+
+                {/* Opening Bid Timeout Input */}
+                <div className="space-y-2 rounded-xl border border-neutral-800/80 bg-neutral-900/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-bold text-white block">
+                        Opening Bid Window (Seconds)
+                      </span>
+                      <span className="text-xs text-neutral-400">
+                        Duration given to all franchises to place an opening bid before the player is automatically marked UNSOLD (Default: 30s).
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="5"
+                        max="300"
+                        value={noBidUnsoldSeconds}
+                        onChange={(e) => setNoBidUnsoldSeconds(Math.max(5, Math.min(300, parseInt(e.target.value, 10) || 5)))}
+                        className="w-20 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-center text-sm font-mono font-bold text-white focus:border-amber-500 focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-neutral-400">sec</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bid Gap / Thinking Timeout Input */}
+                <div className="space-y-2 rounded-xl border border-neutral-800/80 bg-neutral-900/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-bold text-white block">
+                        Thinking / Counter-Bid Gap Window (Seconds)
+                      </span>
+                      <span className="text-xs text-neutral-400">
+                        Maximum thinking time after a bid is submitted. Resets on every new counter-bid. If it expires, the leading bidder automatically wins the player as SOLD (Default: 60s).
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="5"
+                        max="300"
+                        value={bidGapSeconds}
+                        onChange={(e) => setBidGapSeconds(Math.max(5, Math.min(300, parseInt(e.target.value, 10) || 5)))}
+                        className="w-20 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-center text-sm font-mono font-bold text-white focus:border-amber-500 focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-neutral-400">sec</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveSettings}
+                    disabled={savingSettings}
+                    className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-2.5 text-xs font-bold text-black shadow-lg shadow-amber-500/25 transition-all hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>{savingSettings ? "Saving Settings..." : "Save Timer Settings"}</span>
+                  </button>
                 </div>
               </div>
             </div>
