@@ -30,6 +30,8 @@ import {
   AuctionRoomState,
   AuctionTier,
   AuctionStatus,
+  CaptainAssignment,
+  UserSearchItem,
 } from "@/types";
 
 
@@ -699,6 +701,41 @@ export const auctionApi = {
       `/admin/tournaments/${tournamentId}/auction/players/batch`,
       { players }
     );
+    return response.data;
+  },
+
+  /**
+   * Assign, change, or unassign Captain of a franchise (Admin only).
+   */
+  async assignCaptain(
+    tournamentId: number,
+    franchiseId: number,
+    ownerId: number | null
+  ): Promise<AuctionFranchise> {
+    const response = await apiClient.patch<AuctionFranchise>(
+      `/admin/tournaments/${tournamentId}/auction/franchises/${franchiseId}/captain`,
+      { owner_id: ownerId }
+    );
+    return response.data;
+  },
+
+  /**
+   * Get active franchise captain assignments for currently logged in user.
+   */
+  async getMyCaptainAssignments(): Promise<CaptainAssignment[]> {
+    const response = await apiClient.get<CaptainAssignment[]>(
+      "/users/me/captain-assignments"
+    );
+    return response.data;
+  },
+
+  /**
+   * Search registered platform users by query (Admin only).
+   */
+  async searchUsers(query: string): Promise<UserSearchItem[]> {
+    const response = await apiClient.get<UserSearchItem[]>("/admin/users/search", {
+      params: { q: query },
+    });
     return response.data;
   },
 

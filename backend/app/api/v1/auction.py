@@ -40,6 +40,9 @@ from app.schemas.auction import (
     AuctionFranchiseCreate,
     AuctionFranchiseUpdate,
     AuctionFranchiseResponse,
+    FranchiseCaptainAssignment,
+    UserCaptainAssignment,
+    UserSearchItem,
     FranchiseCreate,
     FranchiseResponse,
     PlayerAuctionTierUpdate,
@@ -233,6 +236,7 @@ def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
         )
         owner_name = f.owner.name if f.owner else None
         owner_username = f.owner.username if f.owner else None
+        owner_email = f.owner.email if f.owner else None
 
         results.append(
             AuctionFranchiseResponse(
@@ -248,6 +252,7 @@ def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
                 players_count=players_count,
                 owner_name=owner_name,
                 owner_username=owner_username,
+                owner_email=owner_email,
             )
         )
     return results
@@ -292,6 +297,7 @@ def create_auction_franchise(
 
     owner_name = franchise.owner.name if franchise.owner else None
     owner_username = franchise.owner.username if franchise.owner else None
+    owner_email = franchise.owner.email if franchise.owner else None
 
     return AuctionFranchiseResponse(
         id=franchise.id,
@@ -306,6 +312,7 @@ def create_auction_franchise(
         players_count=0,
         owner_name=owner_name,
         owner_username=owner_username,
+        owner_email=owner_email,
     )
 
 
@@ -377,6 +384,92 @@ def update_auction_franchise(
         players_count=players_count,
         owner_name=franchise.owner.name if franchise.owner else None,
         owner_username=franchise.owner.username if franchise.owner else None,
+        owner_email=franchise.owner.email if franchise.owner else None,
+    )
+
+
+@router.patch(
+    "/admin/tournaments/{tournament_id}/auction/franchises/{franchise_id}/captain",
+    response_model=AuctionFranchiseResponse,
+    summary="Assign, change, or unassign Captain of a franchise (Admin only)",
+)
+@router.patch(
+    "/tournaments/{tournament_id}/auction/franchises/{franchise_id}/captain",
+    response_model=AuctionFranchiseResponse,
+    summary="Assign, change, or unassign Captain of a franchise (alias)",
+)
+def assign_franchise_captain(
+    tournament_id: int,
+    franchise_id: int,
+    payload: FranchiseCaptainAssignment,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    franchise = (
+        db.query(AuctionFranchise)
+        .filter(
+            AuctionFranchise.id == franchise_id,
+            AuctionFranchise.tournament_id == tournament_id,
+        )
+        .first()
+    )
+    if not franchise:
+        raise HTTPException(status_code=404, detail="Franchise not found")
+
+    new_owner_id = payload.owner_id
+    if new_owner_id is not None and new_owner_id > 0:
+        # Validate target user exists
+        captain_user = db.query(User).filter(User.id == new_owner_id).first()
+        if not captain_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"User with ID {new_owner_id} does not exist",
+            )
+
+        # Check if already Captain of another franchise in the same tournament
+        already_assigned = (
+            db.query(AuctionFranchise)
+            .filter(
+                AuctionFranchise.tournament_id == tournament_id,
+                AuctionFranchise.owner_id == new_owner_id,
+                AuctionFranchise.id != franchise_id,
+            )
+            .first()
+        )
+        if already_assigned:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"User {captain_user.name or captain_user.username} is already assigned as Captain of {already_assigned.team_name} in this tournament.",
+            )
+
+        franchise.owner_id = captain_user.id
+    else:
+        franchise.owner_id = None
+
+    db.commit()
+    db.refresh(franchise)
+
+    players_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.sold_to_franchise_id == franchise.id)
+        .scalar()
+        or 0
+    )
+
+    return AuctionFranchiseResponse(
+        id=franchise.id,
+        tournament_id=franchise.tournament_id,
+        team_name=franchise.team_name,
+        team_short_code=franchise.team_short_code,
+        team_logo_url=franchise.team_logo_url,
+        purse_balance=round(franchise.purse_balance, 2),
+        initial_purse=round(franchise.initial_purse, 2),
+        owner_id=franchise.owner_id,
+        created_at=franchise.created_at,
+        players_count=players_count,
+        owner_name=franchise.owner.name if franchise.owner else None,
+        owner_username=franchise.owner.username if franchise.owner else None,
+        owner_email=franchise.owner.email if franchise.owner else None,
     )
 
 
@@ -440,6 +533,84 @@ def delete_auction_franchise(
         "franchise_id": franchise_id,
         "tournament_id": tournament_id,
     }
+
+
+# ==========================================================================
+# 1B. Captain Assignments & User Search Endpoints
+# ==========================================================================
+@router.get(
+    "/users/me/captain-assignments",
+    response_model=List[UserCaptainAssignment],
+    summary="Get active franchise captain assignments for currently logged in user",
+)
+def get_my_captain_assignments(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    franchises = (
+        db.query(AuctionFranchise)
+        .join(Tournament, AuctionFranchise.tournament_id == Tournament.id)
+        .filter(
+            AuctionFranchise.owner_id == current_user.id,
+            Tournament.is_deleted == False,
+        )
+        .order_by(Tournament.start_date.desc())
+        .all()
+    )
+
+    results = []
+    for f in franchises:
+        results.append(
+            UserCaptainAssignment(
+                tournament_id=f.tournament_id,
+                tournament_name=f.tournament.title if f.tournament else f"Tournament #{f.tournament_id}",
+                franchise_id=f.id,
+                team_name=f.team_name,
+                short_code=f.team_short_code,
+                logo_url=f.team_logo_url,
+                purse_balance=round(f.purse_balance, 2),
+            )
+        )
+    return results
+
+
+@router.get(
+    "/admin/users/search",
+    response_model=List[UserSearchItem],
+    summary="Search registered users by name, IGN/username, email, or ID (Admin only)",
+)
+def search_users_admin(
+    q: Optional[str] = Query(None, description="Search query string"),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    query = db.query(User).filter(User.is_active == True)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        from sqlalchemy import or_
+        query = query.filter(
+            or_(
+                User.name.ilike(term),
+                User.username.ilike(term),
+                User.email.ilike(term),
+                User.game_id.ilike(term),
+                User.id == int(q.strip()) if q.strip().isdigit() else False,
+            )
+        )
+    users = query.order_by(User.name.asc()).limit(limit).all()
+
+    return [
+        UserSearchItem(
+            id=u.id,
+            name=u.name,
+            username=u.username,
+            email=u.email,
+            game_id=u.game_id,
+            role=u.role.value if hasattr(u.role, "value") else str(u.role),
+        )
+        for u in users
+    ]
 
 
 # ==========================================================================
@@ -719,6 +890,14 @@ async def auction_websocket_endpoint(
                             await websocket.send_json({
                                 "type": "BID_REJECTED",
                                 "reason": "Franchise not found.",
+                            })
+                            continue
+
+                        # Authorization check: requesting user must be the assigned Captain or an Admin
+                        if user_role != "HOST" and franchise.owner_id != user_info.get("user_id"):
+                            await websocket.send_json({
+                                "type": "BID_REJECTED",
+                                "reason": f"You are not authorized as Captain of {franchise.team_name} to place bids.",
                             })
                             continue
 

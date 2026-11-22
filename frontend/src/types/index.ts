@@ -109,8 +109,28 @@ export interface AuctionFranchise {
   owner_id?: number | null;
   owner_name?: string | null;
   owner_username?: string | null;
+  owner_email?: string | null;
   players_count?: number;
   created_at?: string;
+}
+
+export interface CaptainAssignment {
+  tournament_id: number;
+  tournament_name: string;
+  franchise_id: number;
+  team_name: string;
+  short_code: string;
+  logo_url?: string | null;
+  purse_balance: number;
+}
+
+export interface UserSearchItem {
+  id: number;
+  name?: string | null;
+  username?: string | null;
+  email: string;
+  game_id?: string | null;
+  role: string;
 }
 
 export interface AuctionPlayer {

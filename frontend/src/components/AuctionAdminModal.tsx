@@ -16,6 +16,9 @@ import {
   Filter,
   Search,
   Save,
+  UserCheck,
+  UserX,
+  RotateCw,
 } from "lucide-react";
 import { auctionApi } from "@/lib/apiClient";
 import {
@@ -23,6 +26,7 @@ import {
   AuctionFranchise,
   AuctionTier,
   Tournament,
+  UserSearchItem,
 } from "@/types";
 
 interface AuctionAdminModalProps {
@@ -56,6 +60,59 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
   const [newTeamLogo, setNewTeamLogo] = useState<string>("");
   const [newPurse, setNewPurse] = useState<number>(tournament.default_purse || 100.0);
   const [newOwnerId, setNewOwnerId] = useState<string>("");
+
+  // Searchable user selector for adding franchise
+  const [userSearchText, setUserSearchText] = useState<string>("");
+  const [userSearchResults, setUserSearchResults] = useState<UserSearchItem[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState<boolean>(false);
+  const [selectedUserObj, setSelectedUserObj] = useState<UserSearchItem | null>(null);
+
+  // Inline Captain Assigning state per franchise
+  const [assigningFranchiseId, setAssigningFranchiseId] = useState<number | null>(null);
+  const [inlineSearchText, setInlineSearchText] = useState<string>("");
+  const [inlineSearchResults, setInlineSearchResults] = useState<UserSearchItem[]>([]);
+  const [isSearchingInline, setIsSearchingInline] = useState<boolean>(false);
+  const [savingCaptain, setSavingCaptain] = useState<boolean>(false);
+
+  // Debounced search for Add Franchise form
+  useEffect(() => {
+    if (!userSearchText.trim()) {
+      setUserSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setIsSearchingUsers(true);
+      try {
+        const users = await auctionApi.searchUsers(userSearchText.trim());
+        setUserSearchResults(users);
+      } catch (e) {
+        console.error("User search error:", e);
+      } finally {
+        setIsSearchingUsers(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [userSearchText]);
+
+  // Debounced search for Inline Captain Assignment
+  useEffect(() => {
+    if (!inlineSearchText.trim()) {
+      setInlineSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setIsSearchingInline(true);
+      try {
+        const users = await auctionApi.searchUsers(inlineSearchText.trim());
+        setInlineSearchResults(users);
+      } catch (e) {
+        console.error("Inline user search error:", e);
+      } finally {
+        setIsSearchingInline(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [inlineSearchText]);
 
   const loadData = async () => {
     try {
@@ -176,6 +233,8 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
       setNewTeamCode("");
       setNewTeamLogo("");
       setNewOwnerId("");
+      setUserSearchText("");
+      setSelectedUserObj(null);
       loadData();
       if (onSuccess) onSuccess();
     } catch (err: unknown) {
@@ -203,6 +262,27 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
       setErrorMsg(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Assign or unassign franchise captain
+  const handleAssignCaptain = async (franchiseId: number, ownerId: number | null) => {
+    try {
+      setSavingCaptain(true);
+      setErrorMsg(null);
+      await auctionApi.assignCaptain(tournament.id, franchiseId, ownerId);
+      setSuccessMsg(ownerId ? "Captain assigned successfully." : "Captain unassigned.");
+      setTimeout(() => setSuccessMsg(null), 3000);
+      setAssigningFranchiseId(null);
+      setInlineSearchText("");
+      setInlineSearchResults([]);
+      await loadData();
+      if (onSuccess) onSuccess();
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.message || "Failed to assign captain";
+      setErrorMsg(msg);
+    } finally {
+      setSavingCaptain(false);
     }
   };
 
@@ -592,19 +672,75 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                       />
                     </div>
 
-                    <div>
+                    {/* Searchable Captain / Owner Selector */}
+                    <div className="relative">
                       <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                        Owner / Executive User ID (Optional)
+                        Assign Captain / Owner (Optional)
                       </label>
-                      <input
-                        type="number"
-                        value={newOwnerId}
-                        onChange={(e) => setNewOwnerId(e.target.value)}
-                        placeholder="User ID of Franchise Executive"
-                        className="w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs text-white placeholder-neutral-500 focus:border-amber-500 focus:outline-none"
-                      />
+                      {selectedUserObj ? (
+                        <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5">
+                          <div className="overflow-hidden pr-2">
+                            <p className="text-xs font-bold text-amber-300 truncate">
+                              {selectedUserObj.name || selectedUserObj.username}
+                            </p>
+                            <p className="text-[10px] text-neutral-400 truncate">
+                              {selectedUserObj.email} {selectedUserObj.game_id ? `• IGN: ${selectedUserObj.game_id}` : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedUserObj(null);
+                              setNewOwnerId("");
+                              setUserSearchText("");
+                            }}
+                            className="rounded p-1 text-neutral-400 hover:text-white hover:bg-neutral-800"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="relative">
+                          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-neutral-500" />
+                          <input
+                            type="text"
+                            value={userSearchText}
+                            onChange={(e) => setUserSearchText(e.target.value)}
+                            placeholder="Search user by name, IGN, or email..."
+                            className="w-full rounded-lg border border-neutral-700 bg-neutral-900 pl-8 pr-3 py-2 text-xs text-white placeholder-neutral-500 focus:border-amber-500 focus:outline-none"
+                          />
+                          {isSearchingUsers && (
+                            <RotateCw className="absolute right-2.5 top-2.5 h-3.5 w-3.5 animate-spin text-amber-400" />
+                          )}
+
+                          {userSearchResults.length > 0 && (
+                            <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-neutral-700 bg-[#161620] shadow-xl">
+                              {userSearchResults.map((u) => (
+                                <button
+                                  key={u.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedUserObj(u);
+                                    setNewOwnerId(String(u.id));
+                                    setUserSearchText("");
+                                    setUserSearchResults([]);
+                                  }}
+                                  className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-neutral-800/80 transition-colors border-b border-neutral-800/50 last:border-0"
+                                >
+                                  <span className="text-xs font-bold text-white">
+                                    {u.name || u.username} <span className="text-[10px] text-amber-400 font-mono">#{u.id}</span>
+                                  </span>
+                                  <span className="text-[10px] text-neutral-400">
+                                    {u.email} {u.game_id ? `• IGN: ${u.game_id}` : ""}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <p className="mt-1 text-[10px] text-neutral-500">
-                        Links an Executive user to this team for placing bids in the live room.
+                        Designates this competitor as the official Team Captain for live auction bidding.
                       </p>
                     </div>
 
@@ -649,68 +785,181 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                       {franchises.map((f) => (
                         <div
                           key={f.id}
-                          className="flex items-center justify-between rounded-xl border border-neutral-800 bg-neutral-900/60 p-3.5 transition-all hover:border-neutral-700"
+                          className="flex flex-col gap-3 rounded-xl border border-neutral-800 bg-neutral-900/60 p-3.5 transition-all hover:border-neutral-700"
                         >
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-neutral-800 to-neutral-700 font-display font-black text-amber-400 text-sm border border-neutral-700">
-                              {f.team_logo_url ? (
-                                <img
-                                  src={f.team_logo_url}
-                                  alt={f.team_name}
-                                  className="h-full w-full rounded-xl object-cover"
-                                />
-                              ) : (
-                                f.team_short_code
-                              )}
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-neutral-800 to-neutral-700 font-display font-black text-amber-400 text-sm border border-neutral-700">
+                                {f.team_logo_url ? (
+                                  <img
+                                    src={f.team_logo_url}
+                                    alt={f.team_name}
+                                    className="h-full w-full rounded-xl object-cover"
+                                  />
+                                ) : (
+                                  f.team_short_code
+                                )}
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-white text-sm">
+                                    {f.team_name}
+                                  </span>
+                                  <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] font-mono font-bold text-amber-400">
+                                    {f.team_short_code}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-neutral-400 flex items-center gap-2 mt-0.5">
+                                  <span>
+                                    Captain:{" "}
+                                    <strong className={f.owner_name || f.owner_username ? "text-amber-300 font-bold" : "text-neutral-500"}>
+                                      {f.owner_name || f.owner_username || "Unassigned"}
+                                    </strong>
+                                  </span>
+                                  <span>&bull;</span>
+                                  <span>
+                                    Squad:{" "}
+                                    <strong className="text-neutral-200">
+                                      {f.players_count || 0}
+                                    </strong>{" "}
+                                    players
+                                  </span>
+                                </div>
+                              </div>
                             </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-white text-sm">
-                                  {f.team_name}
-                                </span>
-                                <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] font-mono font-bold text-amber-400">
-                                  {f.team_short_code}
-                                </span>
-                              </div>
-                              <div className="text-xs text-neutral-400 flex items-center gap-3 mt-0.5">
-                                <span>
-                                  Owner:{" "}
-                                  <strong className="text-neutral-200">
-                                    {f.owner_username || f.owner_name || "Unassigned"}
-                                  </strong>
-                                </span>
-                                <span>&bull;</span>
-                                <span>
-                                  Squad:{" "}
-                                  <strong className="text-neutral-200">
-                                    {f.players_count || 0}
-                                  </strong>{" "}
-                                  players
+
+                            <div className="flex items-center gap-3">
+                              <div className="text-right">
+                                <div className="flex items-center gap-1 font-mono font-black text-emerald-400 text-sm">
+                                  <Coins className="h-3.5 w-3.5" />
+                                  <span>₹{Number(f.purse_balance).toFixed(2)} Cr</span>
+                                </div>
+                                <span className="text-[10px] text-neutral-500">
+                                  Initial: ₹{Number(f.initial_purse).toFixed(2)} Cr
                                 </span>
                               </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteFranchise(f.id, f.team_name)}
+                                className="rounded-lg p-1.5 text-neutral-500 hover:bg-red-950/60 hover:text-red-400 transition-colors"
+                                title="Delete franchise"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-4">
-                            <div className="text-right">
-                              <div className="flex items-center gap-1 font-mono font-black text-emerald-400 text-sm">
-                                <Coins className="h-3.5 w-3.5" />
-                                <span>₹{Number(f.purse_balance).toFixed(2)} Cr</span>
-                              </div>
-                              <span className="text-[10px] text-neutral-500">
-                                Initial: ₹{Number(f.initial_purse).toFixed(2)} Cr
+                          {/* Captain Assignment Action Bar */}
+                          <div className="flex flex-wrap items-center justify-between border-t border-neutral-800/80 pt-2.5 text-xs">
+                            <div className="flex items-center gap-2">
+                              <UserCheck className="h-3.5 w-3.5 text-amber-400" />
+                              <span className="text-[11px] text-neutral-400">
+                                {f.owner_id ? (
+                                  <span>
+                                    Assigned to User #{f.owner_id} ({f.owner_email || "Verified"})
+                                  </span>
+                                ) : (
+                                  <span className="italic text-neutral-500">No Captain Assigned for live bidding</span>
+                                )}
                               </span>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteFranchise(f.id, f.team_name)}
-                              className="rounded-lg p-1.5 text-neutral-500 hover:bg-red-950/60 hover:text-red-400 transition-colors"
-                              title="Delete franchise"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            <div className="flex items-center gap-2">
+                              {f.owner_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAssignCaptain(f.id, null)}
+                                  disabled={savingCaptain}
+                                  className="flex items-center gap-1 rounded bg-neutral-800 px-2 py-1 text-[11px] font-semibold text-neutral-400 hover:bg-red-950/60 hover:text-red-300 transition-colors"
+                                >
+                                  <UserX className="h-3 w-3" />
+                                  <span>Unassign</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (assigningFranchiseId === f.id) {
+                                    setAssigningFranchiseId(null);
+                                    setInlineSearchText("");
+                                  } else {
+                                    setAssigningFranchiseId(f.id);
+                                    setInlineSearchText("");
+                                  }
+                                }}
+                                className="flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 transition-all"
+                              >
+                                <span>{f.owner_id ? "Change Captain" : "Assign Captain"}</span>
+                              </button>
+                            </div>
                           </div>
+
+                          {/* Inline Search Dropdown for Captain Assignment */}
+                          {assigningFranchiseId === f.id && (
+                            <div className="mt-2 rounded-lg border border-amber-500/40 bg-[#161622] p-3 animate-in fade-in duration-150">
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-[11px] font-bold text-amber-300">
+                                  Select Captain for {f.team_name}:
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAssigningFranchiseId(null)}
+                                  className="text-neutral-500 hover:text-white"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="relative mb-2">
+                                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-neutral-500" />
+                                <input
+                                  type="text"
+                                  value={inlineSearchText}
+                                  onChange={(e) => setInlineSearchText(e.target.value)}
+                                  placeholder="Type player name, IGN, or email to search..."
+                                  className="w-full rounded border border-neutral-700 bg-neutral-900 pl-8 pr-3 py-1.5 text-xs text-white placeholder-neutral-500 focus:border-amber-500 focus:outline-none"
+                                />
+                                {isSearchingInline && (
+                                  <RotateCw className="absolute right-2.5 top-2.5 h-3 w-3 animate-spin text-amber-400" />
+                                )}
+                              </div>
+
+                              {inlineSearchResults.length > 0 ? (
+                                <div className="max-h-36 overflow-y-auto space-y-1 rounded border border-neutral-800 bg-neutral-950/80 p-1">
+                                  {inlineSearchResults.map((u) => (
+                                    <button
+                                      key={u.id}
+                                      type="button"
+                                      disabled={savingCaptain}
+                                      onClick={() => handleAssignCaptain(f.id, u.id)}
+                                      className="flex w-full items-center justify-between rounded p-1.5 text-left text-xs hover:bg-amber-500/20 transition-colors"
+                                    >
+                                      <div>
+                                        <span className="font-bold text-white">
+                                          {u.name || u.username}
+                                        </span>
+                                        <span className="ml-1 text-[10px] text-neutral-400">
+                                          ({u.email})
+                                        </span>
+                                      </div>
+                                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-400 uppercase">
+                                        Assign
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : inlineSearchText.trim() ? (
+                                <p className="text-[11px] text-neutral-500 py-1 text-center">
+                                  {isSearchingInline ? "Searching users..." : "No users matched your query."}
+                                </p>
+                              ) : (
+                                <p className="text-[10px] text-neutral-500 italic">
+                                  Type in the search box above to find any registered competitor.
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

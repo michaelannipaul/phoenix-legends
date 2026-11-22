@@ -220,11 +220,17 @@ export default function LiveAuctionPage() {
   const socketRef = useRef<WebSocket | null>(null);
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Derived user roles
+  // Derived user roles & Captain detection
   const userRoleLower = (user?.role || "").toLowerCase();
   const isUserAdmin = isAdmin || userRoleLower === "admin";
-  const isUserExecutive = !isUserAdmin && userRoleLower === "executive";
-  const isUserSpectator = !isUserAdmin && !isUserExecutive;
+  const userAssignedFranchise = useMemo(() => {
+    if (!user || !roomState?.franchises) return null;
+    return roomState.franchises.find((f) => f.owner_id === user.id) || null;
+  }, [user, roomState?.franchises]);
+
+  const isUserCaptain = Boolean(userAssignedFranchise);
+  const isUserExecutive = !isUserAdmin && (userRoleLower === "executive" || isUserCaptain);
+  const isUserSpectator = !isUserAdmin && !isUserCaptain;
 
   // Toggle sound (Mute/Unmute audio sound effects)
   const toggleSound = () => {
@@ -950,7 +956,7 @@ export default function LiveAuctionPage() {
                             {effectiveFranchise.team_name} ({effectiveFranchise.team_short_code})
                           </>
                         ) : (
-                          "Franchise Owner"
+                          "Franchise Captain"
                         )}
                       </span>
                       {isUserAdmin && (
@@ -958,7 +964,12 @@ export default function LiveAuctionPage() {
                           Admin & Owner
                         </span>
                       )}
-                      {isUserExecutive && (
+                      {!isUserAdmin && isUserCaptain && (
+                        <span className="rounded-full bg-amber-500/20 border border-amber-500/50 px-2.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-300">
+                          Captain
+                        </span>
+                      )}
+                      {!isUserAdmin && !isUserCaptain && isUserExecutive && (
                         <span className="rounded-full bg-amber-950/80 border border-amber-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-400">
                           Franchise Owner
                         </span>
@@ -966,6 +977,12 @@ export default function LiveAuctionPage() {
                     </div>
 
                     <div className="flex items-center gap-3">
+                      {!isUserAdmin && isUserCaptain && effectiveFranchise && (
+                        <div className="flex items-center gap-1.5 text-xs text-amber-300 font-bold">
+                          <span>Bidding as Captain: {effectiveFranchise.team_name}</span>
+                          <span className="text-neutral-500">|</span>
+                        </div>
+                      )}
                       {/* Admin Franchise Switcher (if Admin wishes to bid as another franchise) */}
                       {isUserAdmin && roomState?.franchises && roomState.franchises.length > 1 && (
                         <div className="flex items-center gap-1.5">

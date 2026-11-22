@@ -4,11 +4,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, matchApi, formatErrorMessage } from "@/lib/apiClient";
+import { tournamentApi, matchApi, auctionApi, formatErrorMessage } from "@/lib/apiClient";
 import {
   Tournament,
   Registration,
   MatchFixture,
+  CaptainAssignment,
 } from "@/types";
 import TournamentRegistrationModal from "@/components/TournamentRegistrationModal";
 import {
@@ -28,6 +29,8 @@ import {
   Sparkles,
   Zap,
   Gavel,
+  Coins,
+  Crown,
 } from "lucide-react";
 
 export const PlayerDashboard: React.FC = () => {
@@ -45,6 +48,7 @@ export const PlayerDashboard: React.FC = () => {
   const [upcomingTournaments, setUpcomingTournaments] = useState<Tournament[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [myMatches, setMyMatches] = useState<MatchFixture[]>([]);
+  const [captainAssignments, setCaptainAssignments] = useState<CaptainAssignment[]>([]);
 
   // Loading states
   const [isLoadingRegs, setIsLoadingRegs] = useState<boolean>(true);
@@ -102,16 +106,18 @@ export const PlayerDashboard: React.FC = () => {
     }
   };
 
-  // Fetch registrations & player's matches
+  // Fetch registrations & player's matches & captain assignments
   const fetchPlayerData = useCallback(async () => {
     setIsLoadingRegs(true);
     try {
-      const [regs, matches] = await Promise.all([
+      const [regs, matches, assignments] = await Promise.all([
         tournamentApi.getMyRegistrations(),
         matchApi.getMyMatches(user?.id),
+        auctionApi.getMyCaptainAssignments().catch(() => [] as CaptainAssignment[]),
       ]);
       setRegistrations(regs);
       setMyMatches(matches);
+      setCaptainAssignments(assignments || []);
     } catch {
       // Fallback
     } finally {
@@ -283,6 +289,58 @@ export const PlayerDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Franchise Captain Assignment High-Visibility Banner */}
+      {captainAssignments.length > 0 && (
+        <div className="space-y-3">
+          {captainAssignments.map((ca) => (
+            <div
+              key={ca.franchise_id}
+              className="relative overflow-hidden rounded-2xl border-2 border-amber-500/70 bg-gradient-to-r from-amber-950/70 via-black to-neutral-950 p-5 sm:p-6 shadow-[0_0_35px_rgba(245,158,11,0.25)] animate-fade-in"
+            >
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 text-black shadow-lg shadow-amber-500/30">
+                    <Crown className="h-7 w-7 text-black stroke-[2.5]" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-amber-500/20 border border-amber-500/50 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                        OFFICIAL FRANCHISE CAPTAIN
+                      </span>
+                      <span className="text-xs font-mono font-bold text-neutral-400">
+                        {ca.short_code}
+                      </span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-black text-white font-display mt-0.5">
+                      {ca.team_name}
+                    </h2>
+                    <p className="text-xs text-neutral-300 mt-1 flex flex-wrap items-center gap-2">
+                      <span>Tournament: <strong className="text-white">{ca.tournament_name}</strong></span>
+                      <span>•</span>
+                      <span className="flex items-center gap-1 text-emerald-400 font-bold font-mono">
+                        <Coins className="h-3.5 w-3.5" />
+                        Purse: ₹{Number(ca.purse_balance).toFixed(2)} Cr
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 w-full sm:w-auto">
+                  <Link
+                    href={`/tournaments/${ca.tournament_id}/live-auction`}
+                    className="flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 px-5 py-3 font-display text-xs font-black uppercase tracking-wider text-black shadow-lg shadow-orange-500/30 transition-all hover:brightness-110 active:scale-[0.98]"
+                  >
+                    <Gavel className="h-4 w-4" />
+                    <span>Open Live Auction Floor</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Global Alerts */}
       {feedbackSuccess && (

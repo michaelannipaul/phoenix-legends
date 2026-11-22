@@ -41,6 +41,34 @@ class AuctionFranchiseResponse(AuctionFranchiseBase):
     players_count: int = Field(default=0, description="Number of players drafted so far")
     owner_name: Optional[str] = None
     owner_username: Optional[str] = None
+    owner_email: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FranchiseCaptainAssignment(BaseModel):
+    owner_id: Optional[int] = Field(None, description="User ID to assign as franchise Captain (null to unassign)")
+
+
+class UserCaptainAssignment(BaseModel):
+    tournament_id: int
+    tournament_name: str
+    franchise_id: int
+    team_name: str
+    short_code: str
+    logo_url: Optional[str] = None
+    purse_balance: float
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserSearchItem(BaseModel):
+    id: int
+    name: Optional[str] = None
+    username: Optional[str] = None
+    email: str
+    game_id: Optional[str] = None
+    role: str
 
     model_config = ConfigDict(from_attributes=True)
 
