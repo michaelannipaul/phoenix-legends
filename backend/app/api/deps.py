@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.security import decode_access_token
+from app.core.config import settings
 from app.models.user import User, UserRole
 
 # OAuth2 scheme: Tells Swagger UI / OpenAPI docs where to send credentials for testing
@@ -73,6 +74,79 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Inactive player account",
+        )
+
+    return user
+
+
+def require_boss_admin(
+    request: Request,
+    token: Optional[str] = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """
+    Dependency that enforces Boss Admin (Super Admin) privileges strictly.
+    Regular 'admin' and 'executive' accounts MUST receive HTTP 403 Forbidden.
+    Verifies:
+      1. Direct header: 'boss-email' or 'x-boss-email' == settings.BOSS_ADMIN_EMAIL
+      2. Bearer JWT: token resolving to active user with email == settings.BOSS_ADMIN_EMAIL
+    """
+    boss_email = request.headers.get("boss-email") or request.headers.get("x-boss-email")
+    if boss_email == settings.BOSS_ADMIN_EMAIL:
+        boss_user = db.query(User).filter(User.email == settings.BOSS_ADMIN_EMAIL).first()
+        if boss_user:
+            return boss_user
+
+    auth_header = request.headers.get("authorization")
+    jwt_token = token
+    if not jwt_token and auth_header and auth_header.startswith("Bearer "):
+        jwt_token = auth_header.split(" ")[1]
+
+    if not jwt_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required for host stage controls",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    payload = decode_access_token(jwt_token)
+    if payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials or session has expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user_id_val = payload.get("id") or payload.get("sub")
+    email_val = payload.get("email")
+
+    user = None
+    if user_id_val is not None:
+        try:
+            user = db.query(User).filter(User.id == int(user_id_val)).first()
+        except (ValueError, TypeError):
+            pass
+
+    if not user and email_val:
+        user = db.query(User).filter(User.email == email_val).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Admin user record no longer exists",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Inactive player account",
+        )
+
+    # STRICT BOSS ADMIN VERIFICATION: Non-boss accounts receive 403 Forbidden
+    if user.email != settings.BOSS_ADMIN_EMAIL:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access Denied: Host stage controls are strictly reserved for the Super Admin (Boss).",
         )
 
     return user

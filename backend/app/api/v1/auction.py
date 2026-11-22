@@ -26,7 +26,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from app.db.session import get_db, SessionLocal
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_boss_admin
+from app.core.config import settings
 from app.models.user import User, UserRole
 from app.models.tournament import Tournament
 from app.models.registration import Registration, AuctionTier, AuctionStatus
@@ -52,6 +53,9 @@ from app.schemas.auction import (
     BatchPlayerAuctionTierUpdate,
     AuctionPlayerResponse,
     AuctionRoomState,
+    SoldPlayerItem,
+    StartLotPayload,
+    StrikeGavelPayload,
 )
 
 logger = logging.getLogger("auction_api")
@@ -92,6 +96,45 @@ def _format_auction_player(reg: Registration) -> AuctionPlayerResponse:
         auction_status=reg.auction_status or AuctionStatus.PENDING,
         ovr_rating=getattr(reg, "ovr_rating", None) or 75,
     )
+
+
+def _get_sold_players(tournament_id: int, db: Session) -> List[SoldPlayerItem]:
+    regs = (
+        db.query(Registration)
+        .filter(
+            Registration.tournament_id == tournament_id,
+            Registration.auction_status == AuctionStatus.SOLD,
+            Registration.sold_to_franchise_id.isnot(None),
+        )
+        .order_by(
+            Registration.sold_at.desc() if hasattr(Registration, "sold_at") else Registration.id.desc(),
+            Registration.id.desc(),
+        )
+        .all()
+    )
+    items = []
+    for r in regs:
+        franchise_name = r.sold_to_franchise.team_name if r.sold_to_franchise else "Unknown"
+        franchise_code = r.sold_to_franchise.team_short_code if r.sold_to_franchise else "TEAM"
+        franchise_logo = r.sold_to_franchise.team_logo_url if r.sold_to_franchise else None
+        tier_val = (r.auction_tier.value if hasattr(r.auction_tier, "value") else str(r.auction_tier)) if r.auction_tier else "COMMON"
+        sold_at_val = r.sold_at.isoformat() if getattr(r, "sold_at", None) else (r.registration_date.isoformat() if r.registration_date else None)
+        items.append(
+            SoldPlayerItem(
+                player_id=r.id,
+                player_name=r.display_player_name,
+                tier=tier_val,
+                ign=r.display_game_id or r.game_name,
+                ovr_rating=getattr(r, "ovr_rating", 75) or 75,
+                franchise_id=r.sold_to_franchise_id,
+                franchise_name=franchise_name,
+                franchise_short_code=franchise_code,
+                franchise_logo_url=franchise_logo,
+                sold_price=float(r.sold_price or 0.0),
+                sold_at=sold_at_val,
+            )
+        )
+    return items
 
 
 # ==========================================================================
@@ -217,6 +260,11 @@ def get_franchises(
     "/tournaments/{tournament_id}/auction/franchises",
     response_model=List[AuctionFranchiseResponse],
     summary="Get all franchises for an auction tournament",
+)
+@router.get(
+    "/admin/tournaments/{tournament_id}/auction/franchises",
+    response_model=List[AuctionFranchiseResponse],
+    summary="Get all franchises for an auction tournament (alias)",
 )
 def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
     tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
@@ -656,6 +704,11 @@ def search_users_admin(
     response_model=List[AuctionPlayerResponse],
     summary="List all registered players for auction drafting with tiers",
 )
+@router.get(
+    "/admin/tournaments/{tournament_id}/auction/players",
+    response_model=List[AuctionPlayerResponse],
+    summary="List all registered players for auction drafting with tiers (alias)",
+)
 def get_auction_players(
     tournament_id: int,
     tier: Optional[AuctionTier] = None,
@@ -746,6 +799,11 @@ def update_player_auction_tier(
     response_model=AuctionRoomState,
     summary="Fetch current live auction floor state",
 )
+@router.get(
+    "/admin/tournaments/{tournament_id}/auction/state",
+    response_model=AuctionRoomState,
+    summary="Fetch current live auction floor state (alias)",
+)
 def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
     tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
     if not tourney:
@@ -758,6 +816,7 @@ def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
     room.bid_gap_seconds = getattr(tourney, "bid_gap_seconds", 60) or 60
 
     franchises = get_auction_franchises(tournament_id, db)
+    sold_players = _get_sold_players(tournament_id, db)
 
     curr_player_resp = None
     if room.current_player:
@@ -778,6 +837,7 @@ def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
         spectator_count=room.get_spectator_count(),
         franchises=franchises,
         bid_history=room.bid_history[-20:],
+        sold_players=sold_players,
         auto_timer_enabled=room.auto_timer_enabled,
         no_bid_unsold_seconds=room.no_bid_unsold_seconds,
         bid_gap_seconds=room.bid_gap_seconds,
@@ -788,24 +848,41 @@ def get_auction_state(tournament_id: int, db: Session = Depends(get_db)):
     )
 
 
+@router.get(
+    "/tournaments/{tournament_id}/auction/sold-players",
+    response_model=List[SoldPlayerItem],
+    summary="Get all sold players for an auction tournament (newest first)",
+)
+@router.get(
+    "/admin/tournaments/{tournament_id}/auction/sold-players",
+    response_model=List[SoldPlayerItem],
+    summary="Get all sold players for an auction tournament (alias)",
+)
+def get_sold_players_endpoint(tournament_id: int, db: Session = Depends(get_db)):
+    tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tourney:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    return _get_sold_players(tournament_id, db)
+
+
 # --------------------------------------------------------------------------
-# Configurable Timer Settings & Control Endpoints
+# Configurable Timer Settings & Control Endpoints (STRICTLY BOSS ADMIN)
 # --------------------------------------------------------------------------
 @router.patch(
     "/admin/tournaments/{tournament_id}/auction/settings",
     response_model=AuctionSettingsResponse,
-    summary="Update auction timer settings (Admin only)",
+    summary="Update auction timer settings (Boss Admin only)",
 )
 @router.patch(
     "/tournaments/{tournament_id}/auction/settings",
     response_model=AuctionSettingsResponse,
-    summary="Update auction timer settings (Admin only - alias)",
+    summary="Update auction timer settings (Boss Admin only - alias)",
 )
 async def update_auction_settings(
     tournament_id: int,
     payload: AuctionSettingsUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    boss: User = Depends(require_boss_admin),
 ):
     tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
     if not tourney:
@@ -880,15 +957,15 @@ def get_auction_settings(
 
 @router.post(
     "/admin/tournaments/{tournament_id}/auction/timer/pause",
-    summary="Pause active countdown timer (Host only)",
+    summary="Pause active countdown timer (Boss Admin only)",
 )
 @router.post(
     "/tournaments/{tournament_id}/auction/timer/pause",
-    summary="Pause active countdown timer (Host only - alias)",
+    summary="Pause active countdown timer (Boss Admin only - alias)",
 )
 async def pause_timer_endpoint(
     tournament_id: int,
-    admin: User = Depends(require_admin),
+    boss: User = Depends(require_boss_admin),
 ):
     room = auction_manager.get_room(tournament_id)
     async with room.lock:
@@ -908,15 +985,15 @@ async def pause_timer_endpoint(
 
 @router.post(
     "/admin/tournaments/{tournament_id}/auction/timer/resume",
-    summary="Resume paused countdown timer (Host only)",
+    summary="Resume paused countdown timer (Boss Admin only)",
 )
 @router.post(
     "/tournaments/{tournament_id}/auction/timer/resume",
-    summary="Resume paused countdown timer (Host only - alias)",
+    summary="Resume paused countdown timer (Boss Admin only - alias)",
 )
 async def resume_timer_endpoint(
     tournament_id: int,
-    admin: User = Depends(require_admin),
+    boss: User = Depends(require_boss_admin),
 ):
     room = auction_manager.get_room(tournament_id)
     async with room.lock:
@@ -934,9 +1011,226 @@ async def resume_timer_endpoint(
     return {"status": "ignored", "reason": "Timer was not paused"}
 
 
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/timer/reset",
+    summary="Reset auction countdown timer (Boss Admin only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/timer/reset",
+    summary="Reset auction countdown timer (Boss Admin only - alias)",
+)
+async def reset_timer_endpoint(
+    tournament_id: int,
+    boss: User = Depends(require_boss_admin),
+):
+    res = await execute_reset_timer(tournament_id)
+    return res
+
+
 # --------------------------------------------------------------------------
-# Auto-Resolution Execution Helpers
+# Host Stage Action Endpoints (STRICTLY BOSS ADMIN)
 # --------------------------------------------------------------------------
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/start-lot",
+    summary="Start lot on auction block (Boss Admin only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/start-lot",
+    summary="Start lot on auction block (Boss Admin only - alias)",
+)
+async def start_lot_endpoint(
+    tournament_id: int,
+    payload: StartLotPayload,
+    boss: User = Depends(require_boss_admin),
+):
+    res = await execute_start_player(tournament_id, payload.registration_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("reason", "Failed to start player on block"))
+    return res
+
+
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/strike-gavel",
+    summary="Strike gavel (Boss Admin only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/strike-gavel",
+    summary="Strike gavel (Boss Admin only - alias)",
+)
+async def strike_gavel_endpoint(
+    tournament_id: int,
+    payload: Optional[StrikeGavelPayload] = None,
+    boss: User = Depends(require_boss_admin),
+):
+    count = payload.count if payload and payload.count else 1
+    res = await execute_strike_gavel(tournament_id, count)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("reason", "Failed to strike gavel"))
+    return res
+
+
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/mark-sold",
+    summary="Mark lot SOLD (Boss Admin only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/mark-sold",
+    summary="Mark lot SOLD (Boss Admin only - alias)",
+)
+async def mark_sold_endpoint(
+    tournament_id: int,
+    boss: User = Depends(require_boss_admin),
+):
+    success = await execute_mark_sold(tournament_id)
+    if not success:
+        raise HTTPException(status_code=400, detail="Cannot sell: No active lot or no bids placed.")
+    return {"status": "success", "message": "Player marked as SOLD successfully"}
+
+
+@router.post(
+    "/admin/tournaments/{tournament_id}/auction/mark-unsold",
+    summary="Mark lot UNSOLD (Boss Admin only)",
+)
+@router.post(
+    "/tournaments/{tournament_id}/auction/mark-unsold",
+    summary="Mark lot UNSOLD (Boss Admin only - alias)",
+)
+async def mark_unsold_endpoint(
+    tournament_id: int,
+    boss: User = Depends(require_boss_admin),
+):
+    success = await execute_mark_unsold(tournament_id)
+    if not success:
+        raise HTTPException(status_code=400, detail="No active player on block to mark unsold.")
+    return {"status": "success", "message": "Player marked as UNSOLD successfully"}
+
+
+# --------------------------------------------------------------------------
+# Auto-Resolution & Execution Helpers
+# --------------------------------------------------------------------------
+async def execute_start_player(tournament_id: int, registration_id: int) -> dict:
+    db = get_db_session()
+    try:
+        reg = (
+            db.query(Registration)
+            .filter(
+                Registration.id == registration_id,
+                Registration.tournament_id == tournament_id,
+            )
+            .first()
+        )
+        if not reg:
+            return {"success": False, "reason": "Player registration record not found."}
+
+        room = auction_manager.get_room(tournament_id)
+        async with room.lock:
+            base = reg.base_price or 0.20
+            room.current_player = {
+                "id": reg.id,
+                "user_id": reg.user_id,
+                "player_name": reg.display_player_name,
+                "name": reg.display_player_name,
+                "full_name": reg.display_player_name,
+                "game_id": reg.display_game_id,
+                "game_name": reg.display_game_name,
+                "auction_tier": reg.auction_tier.value if hasattr(reg.auction_tier, "value") else str(reg.auction_tier or "COMMON"),
+                "base_price": round(base, 2),
+                "ovr_rating": getattr(reg, "ovr_rating", None) or 75,
+            }
+            room.current_bid = 0.0
+            room.next_bid = calculate_next_bid(0.0, base)
+            room.highest_bidder_franchise = None
+            room.status = "IN_AUCTION"
+            room.active_warning = None
+            room.bid_history = []
+
+            reg.auction_status = AuctionStatus.IN_AUCTION
+            db.commit()
+
+            # Start server-authoritative opening timer (default 30s)
+            room.start_opening_timer(handle_timer_expiration)
+
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "PLAYER_ON_BLOCK",
+                "player": room.current_player,
+                "base_price": base,
+                "next_bid": room.next_bid,
+                "timer_phase": room.timer_phase,
+                "timer_expires_at": room.timer_expires_at,
+                "server_time": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        return {"success": True, "player": room.current_player}
+    finally:
+        db.close()
+
+
+async def execute_strike_gavel(tournament_id: int, count: int = 1) -> dict:
+    room = auction_manager.get_room(tournament_id)
+    if not room.current_player:
+        return {"success": False, "reason": "No active player on the auction block."}
+
+    if count == 1:
+        status_str = "GOING_1"
+        warning_key = "WARNING_1"
+        message_text = "Going Once..."
+    else:
+        status_str = "GOING_2"
+        warning_key = "WARNING_2"
+        message_text = "Going Twice..."
+
+    async with room.lock:
+        room.status = status_str
+        room.active_warning = warning_key
+
+    await auction_manager.broadcast(
+        tournament_id,
+        {
+            "type": "AUCTION_WARNING",
+            "warning": warning_key,
+            "action": warning_key,
+            "message": message_text,
+            "count": count,
+            "strike": count,
+            "status": status_str,
+        },
+    )
+    await auction_manager.broadcast(
+        tournament_id,
+        {
+            "type": "GAVEL_STRIKE",
+            "count": count,
+            "strike": count,
+            "status": status_str,
+            "message": message_text,
+        },
+    )
+    return {"success": True, "strike": count, "status": status_str}
+
+
+async def execute_reset_timer(tournament_id: int) -> dict:
+    room = auction_manager.get_room(tournament_id)
+    async with room.lock:
+        if room.current_bid > 0 and room.highest_bidder_franchise:
+            room.start_bid_gap_timer(handle_timer_expiration)
+        elif room.current_player:
+            room.start_opening_timer(handle_timer_expiration)
+        else:
+            room.reset_timer_state()
+        await auction_manager.broadcast(
+            tournament_id,
+            {
+                "type": "TIMER_RESUMED",
+                "timer_phase": room.timer_phase,
+                "timer_expires_at": room.timer_expires_at,
+                "server_time": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    return {"status": "success", "timer_phase": room.timer_phase, "timer_expires_at": room.timer_expires_at}
+
+
 async def handle_timer_expiration(tournament_id: int, phase: str):
     logger.info(f"Auction timer expired for tournament {tournament_id} in phase '{phase}'")
     if phase == "opening_bid":
@@ -979,6 +1273,9 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
                 reg.sold_to_franchise_id = franchise.id
                 reg.sold_price = winning_price
                 reg.auction_status = AuctionStatus.SOLD
+                now_utc = datetime.now(timezone.utc)
+                if hasattr(reg, "sold_at"):
+                    reg.sold_at = now_utc
                 db.commit()
 
                 sold_player = room.current_player
@@ -990,6 +1287,20 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
                 room.status = "SOLD"
                 room.active_warning = None
                 room.bid_history = []
+
+                new_sold_item = {
+                    "player_id": reg.id,
+                    "player_name": reg.display_player_name,
+                    "tier": reg.auction_tier.value if hasattr(reg.auction_tier, "value") else str(reg.auction_tier or "COMMON"),
+                    "ign": reg.display_game_id or reg.game_name,
+                    "ovr_rating": getattr(reg, "ovr_rating", 75) or 75,
+                    "franchise_id": franchise.id,
+                    "franchise_name": franchise.team_name,
+                    "franchise_short_code": franchise.team_short_code,
+                    "franchise_logo_url": franchise.team_logo_url,
+                    "sold_price": winning_price,
+                    "sold_at": now_utc.isoformat(),
+                }
 
                 sold_payload = {
                     "player": sold_player,
@@ -1003,12 +1314,19 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
                     "winning_bid": winning_price,
                     "auto_resolved": bool(auto_reason),
                     "reason": auto_reason or "Player sold by host.",
+                    "sold_item": new_sold_item,
                 }
 
                 all_franchises = get_auction_franchises(tournament_id, db)
                 franchises_dump = [
                     f.model_dump() if hasattr(f, "model_dump") else f.dict()
                     for f in all_franchises
+                ]
+
+                all_sold_players = _get_sold_players(tournament_id, db)
+                sold_players_dump = [
+                    sp.model_dump() if hasattr(sp, "model_dump") else sp.dict()
+                    for sp in all_sold_players
                 ]
 
                 await auction_manager.broadcast(
@@ -1020,11 +1338,13 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
                         "franchise": sold_payload["franchise"],
                         "sold_price": winning_price,
                         "franchises": franchises_dump,
+                        "sold_item": new_sold_item,
+                        "sold_players": sold_players_dump,
                         "auto_resolved": bool(auto_reason),
                         "reason": auto_reason,
                         "timer_phase": "idle",
                         "timer_expires_at": None,
-                        "server_time": datetime.now(timezone.utc).isoformat(),
+                        "server_time": now_utc.isoformat(),
                     },
                 )
                 return True
@@ -1132,19 +1452,20 @@ async def auction_websocket_endpoint(
                         .first()
                     )
 
-                    # Determine Role: HOST (Admin), BUILDER (Executive Franchise Owner), or SPECTATOR
-                    is_boss = user.email == "aniruddhap626@gmail.com"
+                    # Determine Role: HOST (Boss Admin only!), BUILDER (Executive/Admin Franchise Captain), or SPECTATOR
+                    is_boss = user.email == settings.BOSS_ADMIN_EMAIL
                     is_admin = user.role == UserRole.ADMIN or is_boss
                     is_executive = user.role == UserRole.EXECUTIVE
+                    user_info["is_boss"] = is_boss
 
-                    if is_admin:
+                    if is_boss:
                         user_info["role"] = "HOST"
                         if franchise:
                             user_info["franchise_id"] = franchise.id
                             user_info["franchise_name"] = franchise.team_name
                             user_info["franchise_code"] = franchise.team_short_code
-                    elif is_executive and franchise and franchise.owner_id == user.id:
-                        # User must BOTH be the assigned Captain AND hold an active executive role
+                    elif (is_executive or is_admin) and franchise and franchise.owner_id == user.id:
+                        # User must BOTH be the assigned Captain AND hold an active executive or admin role
                         user_info["role"] = "BUILDER"
                         user_info["franchise_id"] = franchise.id
                         user_info["franchise_name"] = franchise.team_name
@@ -1161,6 +1482,11 @@ async def auction_websocket_endpoint(
             f.model_dump() if hasattr(f, "model_dump") else f.dict()
             for f in all_franchises
         ]
+        all_sold_players = _get_sold_players(tournament_id, db)
+        sold_players_dump = [
+            sp.model_dump() if hasattr(sp, "model_dump") else sp.dict()
+            for sp in all_sold_players
+        ]
         tourney = db.query(Tournament).filter(Tournament.id == tournament_id).first()
         if tourney:
             room = auction_manager.get_room(tournament_id)
@@ -1170,17 +1496,34 @@ async def auction_websocket_endpoint(
     finally:
         db.close()
 
-    await auction_manager.connect(websocket, tournament_id, user_info, franchises=franchises_dump)
+    await auction_manager.connect(
+        websocket,
+        tournament_id,
+        user_info,
+        franchises=franchises_dump,
+        sold_players=sold_players_dump,
+    )
     room = auction_manager.get_room(tournament_id)
 
     try:
         while True:
             data = await websocket.receive_json()
-            action = data.get("action")
+            action = data.get("action") or data.get("type")
             user_role = user_info["role"]
 
             # -------------------------------------------------------------
-            # ACTION: PLACE_BID (Builder / Executive only)
+            # ACTION: PING / HEARTBEAT
+            # -------------------------------------------------------------
+            if action in ("ping", "PING"):
+                await websocket.send_json({
+                    "type": "pong",
+                    "action": "PONG",
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                })
+                continue
+
+            # -------------------------------------------------------------
+            # ACTION: PLACE_BID (Builder / Boss Host proxy only)
             # -------------------------------------------------------------
             if action == "PLACE_BID":
                 if user_role not in ("BUILDER", "HOST"):
@@ -1191,12 +1534,12 @@ async def auction_websocket_endpoint(
                     continue
 
                 franchise_id = user_info.get("franchise_id")
-                # Host can bid on behalf of a specified franchise if passed in payload
-                if user_role == "HOST" and data.get("franchise_id"):
+                # Host can bid on behalf of a specified franchise if passed in payload (strictly Boss Admin)
+                if user_info.get("is_boss") and data.get("franchise_id"):
                     franchise_id = data.get("franchise_id")
 
-                if not franchise_id and user_role == "HOST":
-                    # Fallback to the first franchise of the tournament for host/admin participation
+                if not franchise_id and user_info.get("is_boss"):
+                    # Fallback to the first franchise of the tournament for boss host participation
                     fallback_db = get_db_session()
                     try:
                         f_first = fallback_db.query(AuctionFranchise).filter(AuctionFranchise.tournament_id == tournament_id).first()
@@ -1266,7 +1609,7 @@ async def auction_websocket_endpoint(
                             })
                             continue
 
-                        is_bidder_boss = current_bidder.email == "aniruddhap626@gmail.com"
+                        is_bidder_boss = current_bidder.email == settings.BOSS_ADMIN_EMAIL
                         is_bidder_admin = current_bidder.role == UserRole.ADMIN or is_bidder_boss
                         is_bidder_exec = current_bidder.role == UserRole.EXECUTIVE
 
@@ -1277,8 +1620,8 @@ async def auction_websocket_endpoint(
                             })
                             continue
 
-                        # Authorization check: non-admin must BOTH be assigned Captain AND active Executive
-                        if not is_bidder_admin and franchise.owner_id != current_bidder.id:
+                        # Authorization check: non-boss must BOTH be assigned Captain AND active Executive/Admin
+                        if not is_bidder_boss and franchise.owner_id != current_bidder.id:
                             await websocket.send_json({
                                 "type": "BID_REJECTED",
                                 "reason": f"You are not authorized as Captain of {franchise.team_name} to place bids.",
@@ -1350,135 +1693,52 @@ async def auction_websocket_endpoint(
                         db.close()
 
             # -------------------------------------------------------------
-            # ACTION: START_PLAYER (Host / Admin only)
+            # ACTION: START_PLAYER (Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "START_PLAYER":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
                     await websocket.send_json({
                         "type": "COMMAND_REJECTED",
-                        "reason": "Host privilege required to start players.",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
                     })
                     continue
 
                 reg_id = data.get("registration_id")
-                db = get_db_session()
-                try:
-                    reg = (
-                        db.query(Registration)
-                        .filter(
-                            Registration.id == reg_id,
-                            Registration.tournament_id == tournament_id,
-                        )
-                        .first()
-                    )
-                    if not reg:
-                        await websocket.send_json({
-                            "type": "COMMAND_REJECTED",
-                            "reason": "Player registration record not found.",
-                        })
-                        continue
-
-                    async with room.lock:
-                        base = reg.base_price or 0.20
-                        room.current_player = {
-                            "id": reg.id,
-                            "user_id": reg.user_id,
-                            "player_name": reg.display_player_name,
-                            "name": reg.display_player_name,
-                            "full_name": reg.display_player_name,
-                            "game_id": reg.display_game_id,
-                            "game_name": reg.display_game_name,
-                            "auction_tier": reg.auction_tier.value if reg.auction_tier else "COMMON",
-                            "base_price": round(base, 2),
-                            "ovr_rating": getattr(reg, "ovr_rating", None) or 75,
-                        }
-                        room.current_bid = 0.0
-                        room.next_bid = calculate_next_bid(0.0, base)
-                        room.highest_bidder_franchise = None
-                        room.status = "IN_AUCTION"
-                        room.active_warning = None
-                        room.bid_history = []
-
-                        reg.auction_status = AuctionStatus.IN_AUCTION
-                        db.commit()
-
-                        # Start server-authoritative opening timer (default 30s)
-                        room.start_opening_timer(handle_timer_expiration)
-
-                    await auction_manager.broadcast(
-                        tournament_id,
-                        {
-                            "type": "PLAYER_ON_BLOCK",
-                            "player": room.current_player,
-                            "base_price": base,
-                            "next_bid": room.next_bid,
-                            "timer_phase": room.timer_phase,
-                            "timer_expires_at": room.timer_expires_at,
-                            "server_time": datetime.now(timezone.utc).isoformat(),
-                        },
-                    )
-                finally:
-                    db.close()
-
-            # -------------------------------------------------------------
-            # ACTION: WARNING_1 / WARNING_2 / GAVEL_STRIKE (Host only)
-            # -------------------------------------------------------------
-            elif action in ("WARNING_1", "WARNING_2", "GAVEL_STRIKE"):
-                if user_role != "HOST":
-                    continue
-
-                if not room.current_player:
+                res = await execute_start_player(tournament_id, reg_id)
+                if not res.get("success"):
                     await websocket.send_json({
                         "type": "COMMAND_REJECTED",
-                        "reason": "No active player on the auction block.",
+                        "reason": res.get("reason", "Failed to start player on block."),
+                    })
+
+            # -------------------------------------------------------------
+            # ACTION: WARNING_1 / WARNING_2 / GAVEL_STRIKE (Boss Admin strictly)
+            # -------------------------------------------------------------
+            elif action in ("WARNING_1", "WARNING_2", "GAVEL_STRIKE"):
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
                     })
                     continue
 
-                if action == "WARNING_1" or (action == "GAVEL_STRIKE" and data.get("count", 1) == 1):
-                    count = 1
-                    status_str = "GOING_1"
-                    warning_key = "WARNING_1"
-                    message_text = "Going Once..."
-                else:
-                    count = 2
-                    status_str = "GOING_2"
-                    warning_key = "WARNING_2"
-                    message_text = "Going Twice..."
-
-                async with room.lock:
-                    room.status = status_str
-                    room.active_warning = warning_key
-
-                # Broadcast AUCTION_WARNING to all connected clients
-                await auction_manager.broadcast(
-                    tournament_id,
-                    {
-                        "type": "AUCTION_WARNING",
-                        "warning": warning_key,
-                        "action": warning_key,
-                        "message": message_text,
-                        "count": count,
-                        "strike": count,
-                        "status": status_str,
-                    },
-                )
-                # Broadcast GAVEL_STRIKE for compatibility
-                await auction_manager.broadcast(
-                    tournament_id,
-                    {
-                        "type": "GAVEL_STRIKE",
-                        "count": count,
-                        "strike": count,
-                        "status": status_str,
-                        "message": message_text,
-                    },
-                )
+                count = 1 if (action == "WARNING_1" or data.get("count", 1) == 1) else 2
+                res = await execute_strike_gavel(tournament_id, count)
+                if not res.get("success"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": res.get("reason", "Failed to strike gavel."),
+                    })
 
             # -------------------------------------------------------------
-            # ACTION: MARK_SOLD (Hammer Gavel - Host only)
+            # ACTION: MARK_SOLD (Hammer Gavel - Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "MARK_SOLD":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
+                    })
                     continue
                 success = await execute_mark_sold(tournament_id)
                 if not success:
@@ -1488,10 +1748,14 @@ async def auction_websocket_endpoint(
                     })
 
             # -------------------------------------------------------------
-            # ACTION: MARK_UNSOLD (Pass player - Host only)
+            # ACTION: MARK_UNSOLD (Pass player - Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "MARK_UNSOLD":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
+                    })
                     continue
                 success = await execute_mark_unsold(tournament_id)
                 if not success:
@@ -1501,10 +1765,14 @@ async def auction_websocket_endpoint(
                     })
 
             # -------------------------------------------------------------
-            # ACTION: PAUSE_TIMER (Host only)
+            # ACTION: PAUSE_TIMER (Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "PAUSE_TIMER":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
+                    })
                     continue
                 async with room.lock:
                     if room.pause_timer():
@@ -1519,10 +1787,14 @@ async def auction_websocket_endpoint(
                         )
 
             # -------------------------------------------------------------
-            # ACTION: RESUME_TIMER (Host only)
+            # ACTION: RESUME_TIMER (Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "RESUME_TIMER":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
+                    })
                     continue
                 async with room.lock:
                     if room.resume_timer(handle_timer_expiration):
@@ -1537,27 +1809,16 @@ async def auction_websocket_endpoint(
                         )
 
             # -------------------------------------------------------------
-            # ACTION: RESET_TIMER (Host only)
+            # ACTION: RESET_TIMER (Boss Admin strictly)
             # -------------------------------------------------------------
             elif action == "RESET_TIMER":
-                if user_role != "HOST":
+                if user_role != "HOST" or not user_info.get("is_boss"):
+                    await websocket.send_json({
+                        "type": "COMMAND_REJECTED",
+                        "reason": "Forbidden: Host stage controls are strictly reserved for the Super Admin (Boss).",
+                    })
                     continue
-                async with room.lock:
-                    if room.current_bid > 0 and room.highest_bidder_franchise:
-                        room.start_bid_gap_timer(handle_timer_expiration)
-                    elif room.current_player:
-                        room.start_opening_timer(handle_timer_expiration)
-                    else:
-                        room.reset_timer_state()
-                    await auction_manager.broadcast(
-                        tournament_id,
-                        {
-                            "type": "TIMER_RESUMED",
-                            "timer_phase": room.timer_phase,
-                            "timer_expires_at": room.timer_expires_at,
-                            "server_time": datetime.now(timezone.utc).isoformat(),
-                        },
-                    )
+                await execute_reset_timer(tournament_id)
 
             # -------------------------------------------------------------
             # ACTION: FAN_REACTION (Any connected client)

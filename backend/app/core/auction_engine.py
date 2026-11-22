@@ -254,6 +254,7 @@ class AuctionConnectionManager:
         tournament_id: int,
         user_info: Dict[str, Any],
         franchises: Optional[List[Dict[str, Any]]] = None,
+        sold_players: Optional[List[Dict[str, Any]]] = None,
     ):
         await websocket.accept()
         room = self.get_room(tournament_id)
@@ -267,6 +268,8 @@ class AuctionConnectionManager:
         state_dict = room.to_dict()
         if franchises is not None:
             state_dict["franchises"] = franchises
+        if sold_players is not None:
+            state_dict["sold_players"] = sold_players
 
         init_payload = jsonable_encoder({
             "type": "INIT_STATE",
@@ -279,6 +282,7 @@ class AuctionConnectionManager:
                 "team_short_code": user_info.get("franchise_code"),
             } if user_info.get("franchise_id") else None,
             "franchises": franchises or [],
+            "sold_players": sold_players or [],
             "state": state_dict,
             "data": state_dict,
             "viewers": room.get_viewers(),

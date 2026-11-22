@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
+    # Boss Admin Identification
+    BOSS_ADMIN_EMAIL: str = "aniruddhap626@gmail.com"
+
     # Admin and Executive Staff Secret Registration Keys (loaded securely from .env or os.getenv)
     ADMIN_SECRET_KEY: str = "admin@phoenix_legends"
     EXEC_SECRET_KEY: str = "phoenix@legends_executives"

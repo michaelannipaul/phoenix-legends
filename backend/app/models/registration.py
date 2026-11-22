@@ -152,6 +152,11 @@ class Registration(Base):
         nullable=False,
         doc="Auction lifecycle state: PENDING, IN_AUCTION, SOLD, UNSOLD",
     )
+    sold_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Timestamp when the player was knocked down and marked SOLD",
+    )
 
     # Relationships
     user = relationship("User", back_populates="registrations")

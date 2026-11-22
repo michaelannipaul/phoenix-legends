@@ -37,6 +37,7 @@ import {
   StaffOverviewResponse,
   AuctionSettings,
   AuctionSettingsUpdatePayload,
+  SoldPlayerItem,
 } from "@/types";
 
 
@@ -804,21 +805,83 @@ export const auctionApi = {
   },
 
   /**
-   * Pause the active auction timer (Admin only).
+   * Pause the active auction timer (Boss Admin only).
    */
-  async pauseAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase: string; remaining_sec: number }> {
-    const response = await apiClient.post<{ status: string; timer_phase: string; remaining_sec: number }>(
-      `/admin/tournaments/${tournamentId}/auction/timer/pause`
+  async pauseAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase?: string; remaining_seconds?: number }> {
+    const response = await apiClient.post<{ status: string; timer_phase?: string; remaining_seconds?: number }>(
+      `/tournaments/${tournamentId}/auction/timer/pause`
     );
     return response.data;
   },
 
   /**
-   * Resume the active auction timer (Admin only).
+   * Resume the active auction timer (Boss Admin only).
    */
-  async resumeAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase: string; remaining_sec: number }> {
-    const response = await apiClient.post<{ status: string; timer_phase: string; remaining_sec: number }>(
-      `/admin/tournaments/${tournamentId}/auction/timer/resume`
+  async resumeAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase?: string; timer_expires_at?: string }> {
+    const response = await apiClient.post<{ status: string; timer_phase?: string; timer_expires_at?: string }>(
+      `/tournaments/${tournamentId}/auction/timer/resume`
+    );
+    return response.data;
+  },
+
+  /**
+   * Reset the active auction timer (Boss Admin only).
+   */
+  async resetAuctionTimer(tournamentId: number): Promise<{ status: string; timer_phase?: string; timer_expires_at?: string }> {
+    const response = await apiClient.post<{ status: string; timer_phase?: string; timer_expires_at?: string }>(
+      `/tournaments/${tournamentId}/auction/timer/reset`
+    );
+    return response.data;
+  },
+
+  /**
+   * Start a lot / player on the auction block (Boss Admin only).
+   */
+  async startLot(tournamentId: number, registrationId: number): Promise<any> {
+    const response = await apiClient.post(
+      `/tournaments/${tournamentId}/auction/start-lot`,
+      { registration_id: registrationId }
+    );
+    return response.data;
+  },
+
+  /**
+   * Strike the auction gavel (Boss Admin only).
+   */
+  async strikeGavel(tournamentId: number, count: number = 1): Promise<any> {
+    const response = await apiClient.post(
+      `/tournaments/${tournamentId}/auction/strike-gavel`,
+      { count }
+    );
+    return response.data;
+  },
+
+  /**
+   * Mark the active player SOLD to the highest bidder (Boss Admin only).
+   */
+  async markSold(tournamentId: number): Promise<any> {
+    const response = await apiClient.post(
+      `/tournaments/${tournamentId}/auction/mark-sold`
+    );
+    return response.data;
+  },
+
+  /**
+   * Mark the active player UNSOLD (Boss Admin only).
+   */
+  async markUnsold(tournamentId: number): Promise<any> {
+    const response = await apiClient.post(
+      `/tournaments/${tournamentId}/auction/mark-unsold`
+    );
+    return response.data;
+  },
+
+  /**
+   * Get all sold players for an auction tournament (newest first).
+   */
+  async getSoldPlayers(tournamentId: number): Promise<SoldPlayerItem[]> {
+    const response = await apiClient.get<SoldPlayerItem[]>(
+      `/tournaments/${tournamentId}/auction/sold-players`
     );
     return response.data;
   },

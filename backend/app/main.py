@@ -101,6 +101,7 @@ def run_safe_startup_migrations(engine):
             ("sold_to_franchise_id", "INTEGER"),
             ("sold_price", "FLOAT"),
             ("auction_status", "VARCHAR(50) DEFAULT 'PENDING'"),
+            ("sold_at", "TIMESTAMP WITH TIME ZONE" if is_postgres else "DATETIME"),
         ],
         "match_fixtures": [
             ("next_match_id", "INTEGER"),

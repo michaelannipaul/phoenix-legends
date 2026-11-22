@@ -178,6 +178,30 @@ class AuctionSettingsResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class SoldPlayerItem(BaseModel):
+    player_id: int
+    player_name: str
+    tier: Optional[str] = None
+    ign: Optional[str] = None
+    ovr_rating: Optional[int] = 75
+    franchise_id: int
+    franchise_name: str
+    franchise_short_code: str
+    franchise_logo_url: Optional[str] = None
+    sold_price: float
+    sold_at: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StartLotPayload(BaseModel):
+    registration_id: int
+
+
+class StrikeGavelPayload(BaseModel):
+    count: Optional[int] = 1
+
+
 class AuctionRoomState(BaseModel):
     tournament_id: int
     tournament_title: str
@@ -192,6 +216,7 @@ class AuctionRoomState(BaseModel):
     spectator_count: int = 0
     franchises: List[AuctionFranchiseResponse] = []
     bid_history: List[Dict[str, Any]] = []
+    sold_players: List[SoldPlayerItem] = []
 
     # Configurable Server-Authoritative Timer State
     auto_timer_enabled: bool = True

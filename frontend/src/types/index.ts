@@ -157,6 +157,22 @@ export interface AuctionPlayer {
   razorpay_payment_id?: string | null;
 }
 
+export interface SoldPlayerItem {
+  registration_id?: number;
+  player_id: number;
+  player_name: string;
+  tier?: string | null;
+  ign?: string | null;
+  ovr_rating?: number;
+  franchise_id: number;
+  franchise_name: string;
+  franchise_short_code: string;
+  franchise_logo_url?: string | null;
+  sold_price: number;
+  winning_bid?: number;
+  sold_at?: string | null;
+}
+
 export interface AuctionRoomState {
   tournament_id: number;
   tournament_title: string;
@@ -183,6 +199,7 @@ export interface AuctionRoomState {
     team_short_code: string;
     timestamp: string;
   }>;
+  sold_players?: SoldPlayerItem[];
   auto_timer_enabled?: boolean;
   no_bid_unsold_seconds?: number;
   bid_gap_seconds?: number;

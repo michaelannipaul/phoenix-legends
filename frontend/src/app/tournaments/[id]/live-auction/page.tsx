@@ -26,6 +26,7 @@ import {
   Pause,
   Play,
   SlidersHorizontal,
+  Trophy,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { tournamentApi, auctionApi } from "@/lib/apiClient";
@@ -35,6 +36,7 @@ import {
   AuctionPlayer,
   AuctionFranchise,
   AuctionTier,
+  SoldPlayerItem,
 } from "@/types";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
 import PlayerCard from "@/components/PlayerCard";
@@ -217,6 +219,7 @@ export default function LiveAuctionPage() {
   const [isSpectatorsDropdownOpen, setIsSpectatorsDropdownOpen] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
+  const [soldFranchiseFilter, setSoldFranchiseFilter] = useState<string>("ALL");
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
   const [gavelStrikeCount, setGavelStrikeCount] = useState<number>(0);
   const [reactions, setReactions] = useState<Array<{ id: number; emoji: string; x: number }>>([]);
@@ -228,10 +231,15 @@ export default function LiveAuctionPage() {
 
   const socketRef = useRef<WebSocket | null>(null);
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pingTimeoutCheckRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectAttemptRef = useRef<number>(0);
+  const lastMessageReceivedAtRef = useRef<number>(Date.now());
+  const isMountedRef = useRef<boolean>(true);
 
   // Derived user roles & Captain detection with live DB privilege verification
+  const isBoss = user?.email === "aniruddhap626@gmail.com" || Boolean((user as any)?.is_boss);
   const userRoleLower = (user?.role || "").toLowerCase();
-  const isBoss = user?.email === "aniruddhap626@gmail.com";
   const isUserAdmin = isAdmin || userRoleLower === "admin" || isBoss;
   const hasExecutivePrivilege = userRoleLower === "executive" || isUserAdmin;
 
@@ -240,10 +248,18 @@ export default function LiveAuctionPage() {
     return roomState.franchises.find((f) => f.owner_id === user.id) || null;
   }, [user, roomState?.franchises]);
 
-  // Live bidding rights strictly require BOTH assigned franchise AND active executive/admin role
+  // Live bidding rights strictly require BOTH assigned franchise AND active executive/admin role (or Boss Admin)
   const isUserCaptain = Boolean(userAssignedFranchise) && hasExecutivePrivilege;
-  const isUserExecutive = !isUserAdmin && isUserCaptain;
-  const isUserSpectator = !isUserAdmin && !isUserCaptain;
+  const isUserExecutive = !isBoss && !isAdmin && isUserCaptain;
+  const isUserSpectator = !isBoss && !isUserCaptain;
+
+  // Filtered sold players based on dropdown selection
+  const filteredSoldPlayers = useMemo(() => {
+    const list = roomState?.sold_players || [];
+    if (soldFranchiseFilter === "ALL") return list;
+    const fId = parseInt(soldFranchiseFilter, 10);
+    return list.filter((sp) => sp.franchise_id === fId);
+  }, [roomState?.sold_players, soldFranchiseFilter]);
 
   // Toggle sound (Mute/Unmute audio sound effects)
   const toggleSound = () => {
@@ -283,7 +299,7 @@ export default function LiveAuctionPage() {
     return () => clearInterval(timerInterval);
   }, [roomState]);
 
-  // Load Initial Tournament Metadata & Player Queue
+  // Load Initial Tournament Metadata & Player Queue (Clean authenticated non-admin reads)
   const loadInitialData = useCallback(async () => {
     if (isNaN(tournamentId)) return;
     try {
@@ -307,8 +323,12 @@ export default function LiveAuctionPage() {
         }
       }
 
-      setRoomState({ ...stateData, franchises: mergedFranchises });
-      setAvailablePlayers(playersData);
+      setRoomState({
+        ...stateData,
+        franchises: mergedFranchises,
+        sold_players: stateData.sold_players || [],
+      });
+      setAvailablePlayers(playersData || []);
     } catch (err) {
       console.error("[LiveAuction] Failed to load initial state:", err);
     }
@@ -318,105 +338,8 @@ export default function LiveAuctionPage() {
     loadInitialData();
   }, [loadInitialData]);
 
-  // Connect to Auction WebSocket
-  useEffect(() => {
-    if (isNaN(tournamentId)) return;
-
-    let isMounted = true;
-    let reconnectTimeout: NodeJS.Timeout | null = null;
-
-    const connectWebSocket = () => {
-      if (socketRef.current) {
-        socketRef.current.close();
-      }
-
-      setConnectionStatus("connecting");
-      const hostname = typeof window !== "undefined" ? window.location.hostname : "localhost";
-      const wsProtocol =
-        typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
-
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "";
-      let wsUrl: string;
-      if (apiUrl) {
-        const baseWs = apiUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://");
-        const cleanBase = baseWs.replace(/\/+$/, "");
-        wsUrl = `${cleanBase}/ws/auction/${tournamentId}`;
-      } else {
-        wsUrl = `${wsProtocol}//phoenix-legends.onrender.com/api/ws/auction/${tournamentId}`;
-      }
-
-      const usernameParam = user?.username || user?.name || user?.game_id || "";
-      const queryParts: string[] = [];
-      if (token) queryParts.push(`token=${encodeURIComponent(token)}`);
-      if (usernameParam) queryParts.push(`username=${encodeURIComponent(usernameParam)}`);
-      const queryStr = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
-      wsUrl = `${wsUrl}${queryStr}`;
-
-      try {
-        const ws = new WebSocket(wsUrl);
-        socketRef.current = ws;
-
-        ws.onopen = () => {
-          if (!isMounted) return;
-          setConnectionStatus("connected");
-
-          // Keep alive ping every 25s
-          pingIntervalRef.current = setInterval(() => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ action: "PING" }));
-            }
-          }, 25000);
-        };
-
-        ws.onmessage = (event) => {
-          if (!isMounted) return;
-          try {
-            const msg = JSON.parse(event.data);
-            handleWsMessage(msg);
-          } catch (e) {
-            console.error("[LiveAuction] Error parsing WS message:", e);
-          }
-        };
-
-        ws.onerror = (err) => {
-          console.warn("[LiveAuction] WS error:", err);
-          if (isMounted) setConnectionStatus("error");
-        };
-
-        ws.onclose = () => {
-          if (!isMounted) return;
-          setConnectionStatus("disconnected");
-          if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-          // Auto reconnect after 3 seconds
-          reconnectTimeout = setTimeout(() => {
-            if (isMounted) connectWebSocket();
-          }, 3000);
-        };
-      } catch (e) {
-        console.error("[LiveAuction] Failed to instantiate WS:", e);
-        if (isMounted) {
-          setConnectionStatus("error");
-          reconnectTimeout = setTimeout(() => {
-            if (isMounted) connectWebSocket();
-          }, 4000);
-        }
-      }
-    };
-
-    connectWebSocket();
-
-    return () => {
-      isMounted = false;
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-      if (socketRef.current) {
-        socketRef.current.close();
-      }
-    };
-  }, [tournamentId, token, user]);
-
   // Handle incoming server broadcasts
-  const handleWsMessage = (msg: {
+  const handleWsMessage = useCallback((msg: {
     type: string;
     data?: any;
     player?: AuctionPlayer;
@@ -445,7 +368,11 @@ export default function LiveAuctionPage() {
     auto_timer_enabled?: boolean;
     no_bid_unsold_seconds?: number;
     bid_gap_seconds?: number;
+    sold_item?: SoldPlayerItem;
+    sold_players?: SoldPlayerItem[];
   }) => {
+    lastMessageReceivedAtRef.current = Date.now();
+
     if (msg.server_time) {
       const serverMs = Date.parse(msg.server_time);
       if (!isNaN(serverMs)) {
@@ -454,6 +381,12 @@ export default function LiveAuctionPage() {
     }
 
     switch (msg.type) {
+      case "PONG":
+      case "pong": {
+        setConnectionStatus("connected");
+        break;
+      }
+
       case "INIT_STATE": {
         const payload = msg.data || (msg as any).state || msg;
         if (payload.server_time) {
@@ -466,9 +399,13 @@ export default function LiveAuctionPage() {
           const incomingFranchises = (payload.franchises && payload.franchises.length > 0)
             ? payload.franchises
             : prev?.franchises || [];
+          const incomingSold = (payload.sold_players && Array.isArray(payload.sold_players))
+            ? payload.sold_players
+            : prev?.sold_players || [];
           return {
             ...payload,
             franchises: incomingFranchises,
+            sold_players: incomingSold,
           };
         });
         if (payload.your_role) setUserRole(payload.your_role);
@@ -492,10 +429,14 @@ export default function LiveAuctionPage() {
           const incomingFranchises = (payload.franchises && payload.franchises.length > 0)
             ? payload.franchises
             : prev?.franchises || [];
+          const incomingSold = (payload.sold_players && Array.isArray(payload.sold_players))
+            ? payload.sold_players
+            : prev?.sold_players || [];
           return {
             ...prev,
             ...payload,
             franchises: incomingFranchises,
+            sold_players: incomingSold,
           };
         });
         break;
@@ -628,19 +569,32 @@ export default function LiveAuctionPage() {
         const player = soldData.player || msg.player;
         const franchise = soldData.franchise || msg.franchise;
         const price = soldData.winning_bid || soldData.sold_price || msg.sold_price;
+        const incomingSoldItem: SoldPlayerItem | undefined = msg.sold_item || soldData.sold_item;
+        const incomingSoldList: SoldPlayerItem[] | undefined = msg.sold_players || soldData.sold_players;
 
-        setRoomState((prev) =>
-          prev
-            ? {
-              ...prev,
-              current_player: player,
-              status: "SOLD",
-              franchises: (msg.franchises && msg.franchises.length > 0) ? msg.franchises : prev.franchises,
-              timer_phase: "idle",
-              timer_expires_at: null,
+        setRoomState((prev) => {
+          if (!prev) return null;
+          let updatedSoldPlayers = incomingSoldList || prev.sold_players || [];
+          if (!incomingSoldList && incomingSoldItem) {
+            const exists = updatedSoldPlayers.some(
+              (sp) =>
+                (sp.registration_id && sp.registration_id === incomingSoldItem.registration_id) ||
+                sp.player_id === incomingSoldItem.player_id
+            );
+            if (!exists) {
+              updatedSoldPlayers = [incomingSoldItem, ...updatedSoldPlayers];
             }
-            : null
-        );
+          }
+          return {
+            ...prev,
+            current_player: player,
+            status: "SOLD",
+            franchises: (msg.franchises && msg.franchises.length > 0) ? msg.franchises : prev.franchises,
+            sold_players: updatedSoldPlayers,
+            timer_phase: "idle",
+            timer_expires_at: null,
+          };
+        });
         setGavelStrikeCount(3);
         setBannerNotice(
           `🏆 SOLD! ${player?.player_name || "Player"} sold to ${franchise?.team_name || "Franchise"
@@ -701,7 +655,182 @@ export default function LiveAuctionPage() {
       default:
         break;
     }
-  };
+  }, [loadInitialData]);
+
+  // Connect to Auction WebSocket with resilient backoff & zombie detection
+  const connectWebSocket = useCallback(() => {
+    if (isNaN(tournamentId)) return;
+    if (socketRef.current) {
+      try {
+        socketRef.current.close();
+      } catch {}
+    }
+
+    setConnectionStatus("connecting");
+    const wsProtocol =
+      typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
+
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "";
+    let wsUrl: string;
+    if (apiUrl) {
+      const baseWs = apiUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://");
+      const cleanBase = baseWs.replace(/\/+$/, "");
+      wsUrl = `${cleanBase}/ws/auction/${tournamentId}`;
+    } else {
+      wsUrl = `${wsProtocol}//phoenix-legends.onrender.com/api/ws/auction/${tournamentId}`;
+    }
+
+    const usernameParam = user?.username || user?.name || user?.game_id || "";
+    const queryParts: string[] = [];
+    if (token) queryParts.push(`token=${encodeURIComponent(token)}`);
+    if (usernameParam) queryParts.push(`username=${encodeURIComponent(usernameParam)}`);
+    const queryStr = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
+    wsUrl = `${wsUrl}${queryStr}`;
+
+    try {
+      const ws = new WebSocket(wsUrl);
+      socketRef.current = ws;
+
+      ws.onopen = () => {
+        if (!isMountedRef.current) return;
+        setConnectionStatus("connected");
+        reconnectAttemptRef.current = 0;
+        lastMessageReceivedAtRef.current = Date.now();
+
+        if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+        if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+
+        // Keep-alive heartbeat every 15s
+        pingIntervalRef.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ping", action: "PING" }));
+          }
+        }, 15000);
+
+        // Zombie socket detection: check every 4s, force close if >23s without message
+        pingTimeoutCheckRef.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            const gap = Date.now() - lastMessageReceivedAtRef.current;
+            if (gap > 23000) {
+              console.warn("[LiveAuction] Zombie socket detected (>23s silence). Force-closing to reconnect.");
+              ws.close();
+            }
+          }
+        }, 4000);
+      };
+
+      ws.onmessage = (event) => {
+        if (!isMountedRef.current) return;
+        try {
+          const msg = JSON.parse(event.data);
+          handleWsMessage(msg);
+        } catch (e) {
+          console.error("[LiveAuction] Error parsing WS message:", e);
+        }
+      };
+
+      ws.onerror = (err) => {
+        console.warn("[LiveAuction] WS error:", err);
+      };
+
+      ws.onclose = () => {
+        if (!isMountedRef.current) return;
+        setConnectionStatus("connecting");
+        if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+        if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+
+        // Capped exponential backoff: 1s, 2s, 4s, 8s, max 10s with unlimited retries
+        if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+        const attempt = reconnectAttemptRef.current;
+        const delayMs = Math.min(1000 * Math.pow(2, attempt), 10000);
+        reconnectAttemptRef.current += 1;
+        reconnectTimeoutRef.current = setTimeout(() => {
+          if (isMountedRef.current) {
+            connectWebSocket();
+          }
+        }, delayMs);
+      };
+    } catch (e) {
+      console.error("[LiveAuction] Failed to instantiate WS:", e);
+      if (isMountedRef.current) {
+        setConnectionStatus("connecting");
+        if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+        const attempt = reconnectAttemptRef.current;
+        const delayMs = Math.min(1000 * Math.pow(2, attempt), 10000);
+        reconnectAttemptRef.current += 1;
+        reconnectTimeoutRef.current = setTimeout(() => {
+          if (isMountedRef.current) {
+            connectWebSocket();
+          }
+        }, delayMs);
+      }
+    }
+  }, [tournamentId, token, user, handleWsMessage]);
+
+  // Initial WebSocket lifecycle
+  useEffect(() => {
+    isMountedRef.current = true;
+    connectWebSocket();
+
+    return () => {
+      isMountedRef.current = false;
+      if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+      if (socketRef.current) {
+        socketRef.current.close();
+      }
+    };
+  }, [connectWebSocket]);
+
+  // Instant mobile resume & tab-focus recovery listener
+  useEffect(() => {
+    const handleMobileResume = async () => {
+      if (document.hidden) return;
+      reconnectAttemptRef.current = 0;
+
+      // 1. Immediate REST sync over non-admin accessible endpoint
+      try {
+        const stateData = await auctionApi.getAuctionState(tournamentId);
+        if (stateData) {
+          setRoomState((prev) => ({
+            ...prev,
+            ...stateData,
+            franchises: (stateData.franchises && stateData.franchises.length > 0)
+              ? stateData.franchises
+              : prev?.franchises || [],
+            sold_players: stateData.sold_players || prev?.sold_players || [],
+          }));
+          setConnectionStatus("connected");
+        }
+      } catch (err) {
+        console.warn("[LiveAuction] REST sync on resume failed:", err);
+      }
+
+      // 2. Reconnect WebSocket if not open
+      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+        connectWebSocket();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        handleMobileResume();
+      }
+    };
+
+    window.addEventListener("focus", handleMobileResume);
+    window.addEventListener("pageshow", handleMobileResume);
+    window.addEventListener("online", handleMobileResume);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.removeEventListener("focus", handleMobileResume);
+      window.removeEventListener("pageshow", handleMobileResume);
+      window.removeEventListener("online", handleMobileResume);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [tournamentId, connectWebSocket]);
 
   // Actions to send via WebSocket
   const sendWsAction = (action: string, payload: Record<string, any> = {}) => {
@@ -726,12 +855,12 @@ export default function LiveAuctionPage() {
     return calculateNextBid(currentBid, activePlayer.base_price || 0.20);
   }, [activePlayer, currentBid]);
 
-  // Determine effective franchise for Admin or Executive
+  // Determine effective franchise for Boss Admin or Captain
   const effectiveFranchise = useMemo(() => {
     const franchises = roomState?.franchises || [];
     if (franchises.length === 0) return null;
 
-    if (isUserAdmin) {
+    if (isBoss) {
       if (selectedAdminFranchiseId) {
         const found = franchises.find((f) => f.id === selectedAdminFranchiseId);
         if (found) return found;
@@ -747,7 +876,7 @@ export default function LiveAuctionPage() {
       return franchises[0];
     }
 
-    // Captain: strictly their assigned franchise (only if active executive/admin)
+    // Captain (regular admin or executive): strictly their assigned franchise
     if (!hasExecutivePrivilege) return null;
 
     if (user) {
@@ -760,7 +889,7 @@ export default function LiveAuctionPage() {
       return myFranchise;
     }
     return null;
-  }, [roomState?.franchises, isUserAdmin, hasExecutivePrivilege, selectedAdminFranchiseId, myFranchise, user]);
+  }, [roomState?.franchises, isBoss, hasExecutivePrivilege, selectedAdminFranchiseId, myFranchise, user]);
 
   // Real-time check if current user's franchise holds the leading bid
   const isHighestBidder = Boolean(
@@ -781,7 +910,7 @@ export default function LiveAuctionPage() {
     return (effectiveFranchise.purse_balance || 0) >= nextCalculatedBid;
   }, [isUserSpectator, activePlayer, effectiveFranchise, isHighestBidder, nextCalculatedBid]);
 
-  // Place Bid (Admin / Executive Franchise Owner)
+  // Place Bid (Boss Admin or Captain)
   const handlePlaceBid = () => {
     if (!activePlayer) {
       alert("No player is currently on the auction block.");
@@ -799,57 +928,92 @@ export default function LiveAuctionPage() {
     sendWsAction("PLACE_BID", payload);
   };
 
-  // Host: Toggle Timer Pause/Resume (Admin only)
+  // Host: Toggle Timer Pause/Resume (Boss Admin only)
   const handleToggleTimerPause = async () => {
-    if (!isUserAdmin) return;
+    if (!isBoss) return;
     if (roomState?.timer_phase === "paused") {
       sendWsAction("RESUME_TIMER");
       try {
         await auctionApi.resumeAuctionTimer(tournamentId);
-      } catch { }
+      } catch (e) {
+        console.warn("[LiveAuction] REST resume error:", e);
+      }
     } else {
       sendWsAction("PAUSE_TIMER");
       try {
         await auctionApi.pauseAuctionTimer(tournamentId);
-      } catch { }
+      } catch (e) {
+        console.warn("[LiveAuction] REST pause error:", e);
+      }
     }
   };
 
-  // Host: Start Player on block (Admin only)
-  const handleStartPlayer = () => {
-    if (!isUserAdmin) return;
+  // Host: Start Player on block (Boss Admin only)
+  const handleStartPlayer = async () => {
+    if (!isBoss) return;
     if (!selectedQueuePlayerId) {
       alert("Please select a player to bring to the auction block.");
       return;
     }
-    sendWsAction("START_PLAYER", { registration_id: selectedQueuePlayerId });
+    const regId = Number(selectedQueuePlayerId);
     setSelectedQueuePlayerId("");
+    sendWsAction("START_PLAYER", { registration_id: regId });
+    try {
+      await auctionApi.startLot(tournamentId, regId);
+    } catch (e) {
+      console.warn("[LiveAuction] REST start-lot error:", e);
+    }
   };
 
-  // Host: Strike Gavel (Admin only)
-  const handleStrikeGavel = () => {
-    if (!isUserAdmin) return;
+  // Host: Strike Gavel (Boss Admin only)
+  const handleStrikeGavel = async () => {
+    if (!isBoss) return;
     const nextStrike = gavelStrikeCount >= 2 ? 1 : gavelStrikeCount + 1;
     sendWsAction("GAVEL_STRIKE", { count: nextStrike });
+    try {
+      await auctionApi.strikeGavel(tournamentId, nextStrike);
+    } catch (e) {
+      console.warn("[LiveAuction] REST strike-gavel error:", e);
+    }
   };
 
-  // Host: Mark Sold (Admin only)
-  const handleMarkSold = () => {
-    if (!isUserAdmin) return;
+  // Host: Mark Sold (Boss Admin only)
+  const handleMarkSold = async () => {
+    if (!isBoss) return;
     if (!highestFranchise) {
       alert("No bids placed yet. Cannot sell player.");
       return;
     }
     sendWsAction("MARK_SOLD");
+    try {
+      await auctionApi.markSold(tournamentId);
+    } catch (e) {
+      console.warn("[LiveAuction] REST mark-sold error:", e);
+    }
   };
 
-  // Host: Mark Unsold (Admin only)
-  const handleMarkUnsold = () => {
-    if (!isUserAdmin) return;
+  // Host: Mark Unsold (Boss Admin only)
+  const handleMarkUnsold = async () => {
+    if (!isBoss) return;
     sendWsAction("MARK_UNSOLD");
+    try {
+      await auctionApi.markUnsold(tournamentId);
+    } catch (e) {
+      console.warn("[LiveAuction] REST mark-unsold error:", e);
+    }
   };
 
-  // Host: Reset Timer (Admin only)
+  // Host: Reset Timer (Boss Admin only)
+  const handleResetTimer = async () => {
+    if (!isBoss) return;
+    sendWsAction("RESET_TIMER");
+    setBannerNotice("Timer reset to opening window.");
+    try {
+      await auctionApi.resetAuctionTimer(tournamentId);
+    } catch (e) {
+      console.warn("[LiveAuction] REST reset timer error:", e);
+    }
+  };
 
 
   // Spawn visual crowd reaction
@@ -944,20 +1108,20 @@ export default function LiveAuctionPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Live Spectator Count & Admin Interactive Viewer Dropdown */}
+            {/* Live Spectator Count & Boss Admin Interactive Viewer Dropdown */}
             <div className="relative">
               <div
                 id="spectators-badge"
-                onClick={isUserAdmin ? () => setIsSpectatorsDropdownOpen((v) => !v) : undefined}
-                className={`flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-xs font-semibold text-neutral-300 transition-all ${isUserAdmin
+                onClick={isBoss ? () => setIsSpectatorsDropdownOpen((v) => !v) : undefined}
+                className={`flex items-center gap-1.5 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-xs font-semibold text-neutral-300 transition-all ${isBoss
                     ? "cursor-pointer hover:border-amber-500/60 hover:text-white select-none ring-1 ring-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.15)]"
                     : ""
                   }`}
-                title={isUserAdmin ? "Click to view active spectators list" : undefined}
+                title={isBoss ? "Click to view active spectators list" : undefined}
               >
                 <Eye className="h-3.5 w-3.5 text-emerald-400" />
                 <span>{spectatorCount} Spectators</span>
-                {isUserAdmin && (
+                {isBoss && (
                   <ChevronDown
                     className={`h-3 w-3 text-neutral-400 transition-transform ${isSpectatorsDropdownOpen ? "rotate-180 text-amber-400" : ""
                       }`}
@@ -965,8 +1129,8 @@ export default function LiveAuctionPage() {
                 )}
               </div>
 
-              {/* Admin-only Spectators Dropdown */}
-              {isUserAdmin && isSpectatorsDropdownOpen && (
+              {/* Boss Admin-only Spectators Dropdown */}
+              {isBoss && isSpectatorsDropdownOpen && (
                 <div
                   id="spectators-dropdown-menu"
                   className="absolute right-0 mt-2 w-64 rounded-2xl border border-neutral-800 bg-[#0e0e14]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 animate-in fade-in zoom-in-95"
@@ -1037,8 +1201,8 @@ export default function LiveAuctionPage() {
               {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
             </button>
 
-            {/* Admin Console Trigger (Admin only) */}
-            {isUserAdmin && tournament && (
+            {/* Admin Console Trigger (Boss Admin only) */}
+            {isBoss && tournament && (
               <button
                 onClick={() => setIsAdminModalOpen(true)}
                 className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-400 shadow-lg shadow-amber-500/10 transition-all hover:bg-amber-500/20"
@@ -1286,8 +1450,8 @@ export default function LiveAuctionPage() {
             {/* CONDITIONAL CONTROLS PANEL */}
             {/* =============================================================== */}
             <div className="rounded-2xl border border-neutral-800 bg-[#0f0f14] p-5 shadow-xl">
-              {/* BIDDING CONTROLS: Available to Admin AND Executive Franchise Owners */}
-              {(isUserAdmin || isUserExecutive) ? (
+              {/* BIDDING CONTROLS: Available to Boss Admin OR Active Franchise Captains */}
+              {(isBoss || isUserCaptain) ? (
                 <div className="space-y-4">
                   <div className="flex flex-col gap-2 border-b border-neutral-800/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2.5">
@@ -1301,32 +1465,26 @@ export default function LiveAuctionPage() {
                           "Franchise Captain"
                         )}
                       </span>
-                      {isUserAdmin && (
+                      {isBoss ? (
                         <span className="rounded-full bg-red-950/80 border border-red-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-red-400">
-                          Admin & Owner
+                          Boss Admin
                         </span>
-                      )}
-                      {!isUserAdmin && isUserCaptain && (
+                      ) : (
                         <span className="rounded-full bg-amber-500/20 border border-amber-500/50 px-2.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-300">
-                          Captain
-                        </span>
-                      )}
-                      {!isUserAdmin && !isUserCaptain && isUserExecutive && (
-                        <span className="rounded-full bg-amber-950/80 border border-amber-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-400">
-                          Franchise Owner
+                          Franchise Captain
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-3">
-                      {!isUserAdmin && isUserCaptain && effectiveFranchise && (
+                      {!isBoss && isUserCaptain && effectiveFranchise && (
                         <div className="flex items-center gap-1.5 text-xs text-amber-300 font-bold">
                           <span>Bidding as Captain: {effectiveFranchise.team_name}</span>
                           <span className="text-neutral-500">|</span>
                         </div>
                       )}
-                      {/* Admin Proxy Bidding: Switcher with live balance */}
-                      {isUserAdmin && roomState?.franchises && roomState.franchises.length > 0 && (
+                      {/* Boss Admin Proxy Bidding: Switcher with live balance */}
+                      {isBoss && roomState?.franchises && roomState.franchises.length > 0 && (
                         <div className="flex items-center gap-1.5">
                           <span className="text-[10px] uppercase font-bold text-neutral-400">
                             Bid On Behalf Of:
@@ -1392,7 +1550,7 @@ export default function LiveAuctionPage() {
                       <AlertTriangle className="h-3.5 w-3.5" />
                       {!effectiveFranchise
                         ? (roomState?.franchises && roomState.franchises.length > 0
-                            ? "Select a franchise to bid on behalf of above."
+                            ? (isBoss ? "Select a franchise to bid on behalf of above." : "No franchise assigned to your account.")
                             : "No franchises registered in tournament.")
                         : (effectiveFranchise.purse_balance || 0) < nextCalculatedBid
                           ? `Insufficient purse balance (Available: ₹${effectiveFranchise.purse_balance?.toFixed(2)} Cr, Needed: ₹${nextCalculatedBid.toFixed(2)} Cr)`
@@ -1429,13 +1587,13 @@ export default function LiveAuctionPage() {
                 </div>
               )}
 
-              {/* HOST (Admin) CONTROLS - Strictly visible to Admin */}
-              {isUserAdmin && (
+              {/* HOST (Boss Admin) CONTROLS - Strictly visible to Boss Admin */}
+              {isBoss && (
                 <div className="mt-6 border-t border-neutral-800 pt-5">
                   <div className="flex items-center justify-between mb-3">
                     <span className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                       <Gavel className="h-3.5 w-3.5" />
-                      Host Stage Controls (Admin)
+                      Host Stage Controls (Boss Admin)
                     </span>
                     <span className="text-[10px] text-neutral-500 font-mono">
                       Host Privilege Active
@@ -1528,10 +1686,7 @@ export default function LiveAuctionPage() {
 
                       <button
                         type="button"
-                        onClick={() => {
-                          sendWsAction("RESET_TIMER");
-                          setBannerNotice("Timer reset to opening window.");
-                        }}
+                        onClick={handleResetTimer}
                         disabled={!activePlayer}
                         className="rounded-xl border border-neutral-700 bg-neutral-800/80 px-3 py-2 text-xs font-medium text-neutral-300 hover:bg-neutral-700 disabled:opacity-40 cursor-pointer"
                         title="Reset countdown timer for current lot"
@@ -1550,8 +1705,6 @@ export default function LiveAuctionPage() {
                       </button>
                     </div>
                   </div>
-
-
                 </div>
               )}
             </div>
@@ -1601,6 +1754,97 @@ export default function LiveAuctionPage() {
                 ) : (
                   <div className="py-8 text-center text-xs text-neutral-500">
                     Awaiting opening bid for this lot...
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* REAL-TIME SOLD PLAYERS PANEL */}
+            <div className="rounded-2xl border border-neutral-800 bg-[#0d0d12] p-5 shadow-xl">
+              <div className="flex flex-col gap-2 border-b border-neutral-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-amber-400" />
+                  <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                    Sold Players ({roomState?.sold_players?.length || 0})
+                  </h3>
+                </div>
+
+                {/* Quick Franchise Filter Dropdown */}
+                {roomState?.franchises && roomState.franchises.length > 0 && (
+                  <select
+                    value={soldFranchiseFilter}
+                    onChange={(e) => setSoldFranchiseFilter(e.target.value)}
+                    className="rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-[11px] font-bold text-neutral-300 focus:border-amber-500 focus:outline-none"
+                  >
+                    <option value="ALL">All Franchises ({roomState?.sold_players?.length || 0})</option>
+                    {roomState.franchises.map((f) => {
+                      const count = (roomState.sold_players || []).filter((sp) => sp.franchise_id === f.id).length;
+                      return (
+                        <option key={f.id} value={String(f.id)}>
+                          {f.team_short_code} ({count})
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+              </div>
+
+              <div className="mt-4 flex max-h-72 flex-col gap-2.5 overflow-y-auto pr-1">
+                {filteredSoldPlayers.length > 0 ? (
+                  filteredSoldPlayers.map((sp, idx) => (
+                    <div
+                      key={sp.player_id || sp.registration_id || idx}
+                      className="flex items-center justify-between rounded-xl border border-neutral-800/80 bg-neutral-900/50 p-3 transition-colors hover:bg-neutral-800/40"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-black ${
+                            sp.tier === "LEGENDARY"
+                              ? "bg-amber-500/20 text-amber-400 border border-amber-500/40"
+                              : sp.tier === "EPIC"
+                                ? "bg-purple-500/20 text-purple-400 border border-purple-500/40"
+                                : sp.tier === "SURPRISE"
+                                  ? "bg-rose-500/20 text-rose-400 border border-rose-500/40"
+                                  : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
+                          }`}
+                        >
+                          {sp.franchise_short_code || "IPL"}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white truncate">
+                              {sp.player_name}
+                            </span>
+                            <span className="rounded bg-neutral-800 px-1 py-0.2 text-[8px] font-bold uppercase tracking-wider text-neutral-400">
+                              {sp.tier}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-neutral-400 truncate">
+                            Bought by <span className="font-semibold text-neutral-300">{sp.franchise_name}</span>
+                            {sp.sold_at && (
+                              <span className="text-neutral-500 font-mono ml-1.5">
+                                &bull; {new Date(sp.sold_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 ml-2">
+                        <div className="font-mono text-xs font-black text-emerald-400">
+                          ₹{Number(sp.sold_price ?? sp.winning_bid ?? 0).toFixed(2)} Cr
+                        </div>
+                        <span className="rounded bg-emerald-950/80 border border-emerald-500/30 px-1 py-0.2 text-[8px] font-black uppercase text-emerald-400">
+                          SOLD
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-8 text-center text-xs text-neutral-500">
+                    {soldFranchiseFilter === "ALL"
+                      ? "No players sold yet in this auction."
+                      : "No players acquired by this franchise yet."}
                   </div>
                 )}
               </div>
@@ -1660,8 +1904,8 @@ export default function LiveAuctionPage() {
         </div>
       </main>
 
-      {/* Admin Modal for Player Classification & Franchise Setup (Admin Only) */}
-      {isUserAdmin && tournament && (
+      {/* Admin Modal for Player Classification & Franchise Setup (Boss Admin Only) */}
+      {isBoss && tournament && (
         <AuctionAdminModal
           isOpen={isAdminModalOpen}
           onClose={() => setIsAdminModalOpen(false)}
