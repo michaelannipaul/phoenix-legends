@@ -72,6 +72,12 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<'all' | 'boss' | 'admin' | 'executive' | 'player'>('all');
   const [roleChangingUserId, setRoleChangingUserId] = useState<number | null>(null);
+  const [loadErrors, setLoadErrors] = useState<{
+    staff?: string | null;
+    users?: string | null;
+    tournaments?: string | null;
+    registrations?: string | null;
+  }>({});
 
   // Quick staff promotion/assignment state
   const [staffSearchQuery, setStaffSearchQuery] = useState('');
@@ -155,46 +161,66 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
 
   const loadStaff = async () => {
     setLoadingStaff(true);
+    setLoadErrors((prev) => ({ ...prev, staff: null }));
     try {
       const data = await getStaffOverview();
       setStaffData(data);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load staff overview", err);
+      setLoadErrors((prev) => ({
+        ...prev,
+        staff: err?.message || "Failed to load Admins & Executives. Backend returned an error.",
+      }));
     } finally {
       setLoadingStaff(false);
     }
   };
 
   const loadUsers = async () => {
+    setLoadErrors((prev) => ({ ...prev, users: null }));
     try {
       const data = await getAllPlatformUsers();
       setUsers(data);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load users", err);
+      setLoadErrors((prev) => ({
+        ...prev,
+        users: err?.message || "Failed to load platform users.",
+      }));
     }
   };
 
   const loadTournaments = async () => {
+    setLoadErrors((prev) => ({ ...prev, tournaments: null }));
     try {
       const data = await getBossTournaments();
       setTournaments(data);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Failed to load boss tournaments, falling back to public endpoint:", err);
       try {
         const data = await tournamentApi.getAll();
         setTournaments(data);
-      } catch (fallbackErr) {
+      } catch (fallbackErr: any) {
         console.error("Failed to load tournaments", fallbackErr);
+        setLoadErrors((prev) => ({
+          ...prev,
+          tournaments: fallbackErr?.message || err?.message || "Failed to load tournaments from server.",
+        }));
       }
     }
   };
 
   const loadRegistrations = async () => {
+    setLoadErrors((prev) => ({ ...prev, registrations: null }));
     try {
       const data = await getBossRegistrations();
       setRegistrations(data);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load registrations", err);
+      setLoadErrors((prev) => ({
+        ...prev,
+        registrations: err?.message || "Failed to load Razorpay ledger registrations.",
+      }));
     }
   };
 
@@ -382,6 +408,26 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
           <span>Razorpay Ledger ({registrations.length})</span>
         </button>
       </div>
+
+      {/* Dynamic API Error Banner (Surfaced visibly instead of swallowing 500 errors) */}
+      {loadErrors[activeTab] && (
+        <div className="mb-6 rounded-xl border border-red-500/50 bg-red-950/80 p-4 text-red-200 flex items-center justify-between shadow-xl">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
+            <div>
+              <p className="font-bold text-sm">Failed to load {activeTab} data from server</p>
+              <p className="text-xs text-red-300">{loadErrors[activeTab]}</p>
+            </div>
+          </div>
+          <button
+            onClick={loadInitialData}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-all shrink-0 shadow cursor-pointer"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            <span>Retry Query</span>
+          </button>
+        </div>
+      )}
 
       {/* TAB 0: ADMINS & EXECUTIVES */}
       {activeTab === 'staff' && (

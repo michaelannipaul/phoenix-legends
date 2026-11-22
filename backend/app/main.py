@@ -43,93 +43,131 @@ from app.api.v1 import api_router
 from app.api.v1 import auction as auction_v1
 
 
+def run_safe_startup_migrations(engine):
+    """
+    Safe, idempotent startup schema migration function.
+    Inspects live database tables using SQLAlchemy inspect(engine) and runs
+    ALTER TABLE <table_name> ADD COLUMN <col_name> <type> DEFAULT <default>
+    ONLY for columns that are missing. Handles both PostgreSQL and SQLite syntax safely,
+    committing each DDL statement cleanly without dropping or truncating any data.
+    """
+    import logging
+    logger = logging.getLogger("uvicorn")
+    from sqlalchemy import inspect, text
+
+    is_postgres = (engine.dialect.name == "postgresql")
+    bool_true = "TRUE" if is_postgres else "1"
+    bool_false = "FALSE" if is_postgres else "0"
+
+    # Schema specifications for every table that may exist in production
+    required_columns = {
+        "tournaments": [
+            ("requires_squad_registration", f"BOOLEAN DEFAULT {bool_false}"),
+            ("knockout_format", "VARCHAR(50) DEFAULT 'SINGLE_MATCH'"),
+            ("is_auction", f"BOOLEAN DEFAULT {bool_false}"),
+            ("default_purse", "FLOAT DEFAULT 100.0"),
+            ("auto_timer_enabled", f"BOOLEAN DEFAULT {bool_true}"),
+            ("no_bid_unsold_seconds", "INTEGER DEFAULT 30"),
+            ("bid_gap_seconds", "INTEGER DEFAULT 60"),
+            ("entry_fee", "INTEGER DEFAULT 0"),
+            ("prize_pool", "FLOAT DEFAULT 0.0"),
+            ("status", "VARCHAR(50) DEFAULT 'UPCOMING'"),
+            ("is_deleted", f"BOOLEAN DEFAULT {bool_false}"),
+        ],
+        "auction_franchises": [
+            ("name", "VARCHAR(100) DEFAULT 'Team'"),
+            ("team_name", "VARCHAR(100) DEFAULT 'Team'"),
+            ("short_code", "VARCHAR(20) DEFAULT 'TEAM'"),
+            ("team_short_code", "VARCHAR(20) DEFAULT 'TEAM'"),
+            ("logo_url", "VARCHAR(255)"),
+            ("team_logo_url", "VARCHAR(255)"),
+            ("purse_balance", "FLOAT DEFAULT 100.0"),
+            ("initial_purse", "FLOAT DEFAULT 100.0"),
+            ("owner_id", "INTEGER"),
+        ],
+        "registrations": [
+            ("player_name", "VARCHAR(100)"),
+            ("game_id", "VARCHAR(100)"),
+            ("game_name", "VARCHAR(100)"),
+            ("contact_number", "VARCHAR(50)"),
+            ("is_confirmed", f"BOOLEAN DEFAULT {bool_true}"),
+            ("ovr_rating", "INTEGER DEFAULT 75"),
+            ("razorpay_order_id", "VARCHAR(100)"),
+            ("razorpay_payment_id", "VARCHAR(100)"),
+            ("is_deleted", f"BOOLEAN DEFAULT {bool_false}"),
+            ("auction_tier", "VARCHAR(50)"),
+            ("base_price", "FLOAT DEFAULT 0.20"),
+            ("sold_to_franchise_id", "INTEGER"),
+            ("sold_price", "FLOAT"),
+            ("auction_status", "VARCHAR(50) DEFAULT 'PENDING'"),
+        ],
+        "match_fixtures": [
+            ("next_match_id", "INTEGER"),
+            ("match_report", "TEXT"),
+            ("player1_score", "INTEGER DEFAULT 0"),
+            ("player2_score", "INTEGER DEFAULT 0"),
+            ("verified_winner_id", "INTEGER"),
+            ("is_completed", f"BOOLEAN DEFAULT {bool_false}"),
+        ],
+        "users": [
+            ("name", "VARCHAR(100)"),
+            ("username", "VARCHAR(50)"),
+            ("whatsapp_number", "VARCHAR(30)"),
+            ("role", "VARCHAR(50) DEFAULT 'player'"),
+            ("is_verified", f"BOOLEAN DEFAULT {bool_false}"),
+            ("is_active", f"BOOLEAN DEFAULT {bool_true}"),
+        ],
+        "support_tickets": [
+            ("name", "VARCHAR(100)"),
+            ("email", "VARCHAR(255)"),
+            ("message", "TEXT"),
+            ("question", "TEXT"),
+            ("status", "VARCHAR(50) DEFAULT 'PENDING'"),
+            ("admin_response", "TEXT"),
+        ],
+    }
+
+    try:
+        inspector = inspect(engine)
+        existing_tables = set(inspector.get_table_names())
+
+        for table_name, columns in required_columns.items():
+            if table_name not in existing_tables:
+                continue
+
+            try:
+                existing_cols = {col["name"].lower() for col in inspector.get_columns(table_name)}
+            except Exception as e:
+                logger.warning(f"Failed to inspect columns for table {table_name}: {e}")
+                continue
+
+            for col_name, col_sql in columns:
+                if col_name.lower() not in existing_cols:
+                    try:
+                        with engine.connect() as conn:
+                            alter_stmt = f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_sql}"
+                            conn.execute(text(alter_stmt))
+                            conn.commit()
+                            existing_cols.add(col_name.lower())
+                            logger.info(f"Database migration: Successfully added column {col_name} to table {table_name}")
+                    except Exception as col_err:
+                        logger.warning(f"Notice adding column {col_name} to {table_name}: {col_err}")
+    except Exception as exc:
+        logger.warning(f"Database schema inspection notice: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     Application Lifespan Event Handler.
     - Startup: Automatically initializes database tables for SQLite or PostgreSQL.
+    - Runs safe, idempotent column migrations.
     - Shutdown: Cleans up any background resources or connections.
     """
     # Create tables if they do not already exist
     try:
         Base.metadata.create_all(bind=engine)
-        # Verify table columns for backward compatibility using a single connection
-        from sqlalchemy import inspect, text
-        with engine.begin() as conn:
-            inspector = inspect(conn)
-            table_names = inspector.get_table_names()
-            if "registrations" in table_names:
-                existing_cols = {c["name"] for c in inspector.get_columns("registrations")}
-                if "player_name" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN player_name VARCHAR(100)"))
-                if "game_id" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN game_id VARCHAR(100)"))
-                if "game_name" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN game_name VARCHAR(100)"))
-                if "contact_number" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN contact_number VARCHAR(50)"))
-                if "is_confirmed" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN is_confirmed BOOLEAN DEFAULT 1"))
-                if "auction_tier" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN auction_tier VARCHAR(50)"))
-                if "base_price" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN base_price FLOAT DEFAULT 0.20"))
-                if "sold_to_franchise_id" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN sold_to_franchise_id INTEGER"))
-                if "sold_price" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN sold_price FLOAT"))
-                if "auction_status" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN auction_status VARCHAR(50) DEFAULT 'PENDING'"))
-                if "ovr_rating" not in existing_cols:
-                    conn.execute(text("ALTER TABLE registrations ADD COLUMN ovr_rating INTEGER DEFAULT 75"))
-
-            if "tournaments" in table_names:
-                existing_t_cols = {c["name"] for c in inspector.get_columns("tournaments")}
-                if "requires_squad_registration" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN requires_squad_registration BOOLEAN DEFAULT 0"))
-                if "knockout_format" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN knockout_format VARCHAR(50) DEFAULT 'SINGLE_MATCH'"))
-                if "is_auction" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN is_auction BOOLEAN DEFAULT 0"))
-                if "default_purse" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN default_purse FLOAT DEFAULT 100.0"))
-                if "auto_timer_enabled" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN auto_timer_enabled BOOLEAN DEFAULT 1"))
-                if "no_bid_unsold_seconds" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN no_bid_unsold_seconds INTEGER DEFAULT 30"))
-                if "bid_gap_seconds" not in existing_t_cols:
-                    conn.execute(text("ALTER TABLE tournaments ADD COLUMN bid_gap_seconds INTEGER DEFAULT 60"))
-
-            if "match_fixtures" in table_names:
-                existing_m_cols = {c["name"] for c in inspector.get_columns("match_fixtures")}
-                if "next_match_id" not in existing_m_cols:
-                    conn.execute(text("ALTER TABLE match_fixtures ADD COLUMN next_match_id INTEGER"))
-                if "match_report" not in existing_m_cols:
-                    conn.execute(text("ALTER TABLE match_fixtures ADD COLUMN match_report TEXT"))
-
-            if "auction_franchises" in table_names:
-                existing_f_cols = {c["name"] for c in inspector.get_columns("auction_franchises")}
-                if "name" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN name VARCHAR(100)"))
-                if "short_code" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN short_code VARCHAR(20) DEFAULT 'TEAM'"))
-                if "logo_url" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN logo_url VARCHAR(255)"))
-                if "team_name" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_name VARCHAR(100)"))
-                if "team_short_code" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_short_code VARCHAR(20) DEFAULT 'TEAM'"))
-                if "team_logo_url" not in existing_f_cols:
-                    conn.execute(text("ALTER TABLE auction_franchises ADD COLUMN team_logo_url VARCHAR(255)"))
-
-            if "support_tickets" in table_names:
-                existing_st_cols = {c["name"] for c in inspector.get_columns("support_tickets")}
-                if "name" not in existing_st_cols:
-                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN name VARCHAR(100)"))
-                if "email" not in existing_st_cols:
-                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN email VARCHAR(255)"))
-                if "message" not in existing_st_cols:
-                    conn.execute(text("ALTER TABLE support_tickets ADD COLUMN message TEXT"))
+        run_safe_startup_migrations(engine)
 
         # Seed baseline platform community statistics if empty
         from app.models.settings import PlatformSettings
@@ -382,7 +420,25 @@ def get_staff_overview_admin(
 
     admin_list = []
     for u in admins_sorted:
-        f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+        franchise_name = None
+        tourney_title = None
+        franchise_id = None
+        tourney_id = None
+        try:
+            f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+            if f:
+                franchise_id = f.id
+                franchise_name = f.team_name or f.name
+                tourney_id = f.tournament_id
+                if f.tournament_id:
+                    try:
+                        if f.tournament:
+                            tourney_title = f.tournament.title
+                    except Exception:
+                        tourney_title = None
+        except Exception as e:
+            logging.getLogger("uvicorn").warning(f"Notice resolving franchise for admin {u.email}: {e}")
+
         admin_list.append({
             "id": u.id,
             "name": u.name or u.username or "Admin",
@@ -391,10 +447,10 @@ def get_staff_overview_admin(
             "game_id": u.game_id,
             "role": u.role.value if hasattr(u.role, "value") else str(u.role),
             "is_boss": u.email == "aniruddhap626@gmail.com",
-            "franchise_name": (f.team_name or f.name) if f else None,
-            "tournament_title": f.tournament.title if (f and f.tournament) else None,
-            "franchise_id": f.id if f else None,
-            "tournament_id": f.tournament_id if f else None,
+            "franchise_name": franchise_name,
+            "tournament_title": tourney_title,
+            "franchise_id": franchise_id,
+            "tournament_id": tourney_id,
         })
 
     # 2. Executives: role == 'executive' and email != 'aniruddhap626@gmail.com'
@@ -405,7 +461,25 @@ def get_staff_overview_admin(
 
     exec_list = []
     for u in executives:
-        f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+        franchise_name = None
+        tourney_title = None
+        franchise_id = None
+        tourney_id = None
+        try:
+            f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+            if f:
+                franchise_id = f.id
+                franchise_name = f.team_name or f.name
+                tourney_id = f.tournament_id
+                if f.tournament_id:
+                    try:
+                        if f.tournament:
+                            tourney_title = f.tournament.title
+                    except Exception:
+                        tourney_title = None
+        except Exception as e:
+            logging.getLogger("uvicorn").warning(f"Notice resolving franchise for executive {u.email}: {e}")
+
         exec_list.append({
             "id": u.id,
             "name": u.name or u.username or "Executive",
@@ -414,10 +488,10 @@ def get_staff_overview_admin(
             "game_id": u.game_id,
             "role": u.role.value if hasattr(u.role, "value") else str(u.role),
             "is_boss": False,
-            "franchise_name": (f.team_name or f.name) if f else None,
-            "tournament_title": f.tournament.title if (f and f.tournament) else None,
-            "franchise_id": f.id if f else None,
-            "tournament_id": f.tournament_id if f else None,
+            "franchise_name": franchise_name,
+            "tournament_title": tourney_title,
+            "franchise_id": franchise_id,
+            "tournament_id": tourney_id,
         })
 
     return {
@@ -676,20 +750,29 @@ def update_tournament_status_admin(
 
 @app.get("/api/admin/tournaments", tags=["boss-admin"])
 def get_all_tournaments_boss(
-    boss_email: Optional[str] = Header(None),
+    request: Request,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
     db: Session = Depends(get_db),
 ):
     """
     Returns ALL tournaments (including soft-deleted ones marked with is_deleted=True)
     strictly for the Super Admin dashboard to preserve financial audit trails.
     """
-    if boss_email != "aniruddhap626@gmail.com":
-        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+    verify_boss_admin_access(request, boss_email, db)
 
     from app.models.tournament import Tournament
     tournaments = db.query(Tournament).order_by(Tournament.start_date.desc()).all()
     results = []
     for t in tournaments:
+        reg_count = 0
+        total_count = 0
+        try:
+            if t.registrations:
+                reg_count = len([r for r in t.registrations if not getattr(r, "is_deleted", False)])
+                total_count = len(t.registrations)
+        except Exception:
+            pass
+
         results.append({
             "id": t.id,
             "title": t.title,
@@ -699,29 +782,38 @@ def get_all_tournaments_boss(
             "prize_pool": t.prize_pool,
             "start_date": t.start_date.isoformat() if t.start_date else None,
             "status": t.status.value if hasattr(t.status, "value") else str(t.status),
-            "is_deleted": bool(t.is_deleted),
-            "registered_players_count": len([r for r in t.registrations if not r.is_deleted]) if t.registrations else 0,
-            "total_audit_registrations": len(t.registrations) if t.registrations else 0,
+            "is_deleted": bool(getattr(t, "is_deleted", False)),
+            "registered_players_count": reg_count,
+            "total_audit_registrations": total_count,
         })
     return results
 
 
 @app.get("/api/admin/registrations", tags=["boss-admin"])
 def get_all_registrations_admin(
-    boss_email: Optional[str] = Header(None),
+    request: Request,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
     db: Session = Depends(get_db),
 ):
     """
     Returns full registration dossier for Super Admin including Razorpay transaction tracking IDs.
     """
-    if boss_email != "aniruddhap626@gmail.com":
-        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+    verify_boss_admin_access(request, boss_email, db)
 
     regs = db.query(Registration).all()
     results = []
     for r in regs:
-        u = r.user
-        t = r.tournament
+        u = None
+        t = None
+        try:
+            u = r.user
+        except Exception:
+            pass
+        try:
+            t = r.tournament
+        except Exception:
+            pass
+
         results.append({
             "id": r.id,
             "user_id": r.user_id,
@@ -737,8 +829,8 @@ def get_all_registrations_admin(
             "razorpay_order_id": r.razorpay_order_id or "—",
             "razorpay_payment_id": r.razorpay_payment_id or "—",
             "is_confirmed": r.is_confirmed,
-            "is_deleted": bool(r.is_deleted),
-            "registration_date": r.registration_date.isoformat() if r.registration_date else None,
+            "is_deleted": bool(getattr(r, "is_deleted", False)),
+            "registration_date": r.registration_date.isoformat() if hasattr(r, "registration_date") and r.registration_date else None,
         })
     return results
 

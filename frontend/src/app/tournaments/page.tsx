@@ -15,6 +15,7 @@ import {
   Flame,
   CheckCircle2,
   SlidersHorizontal,
+  AlertTriangle,
 } from "lucide-react";
 
 export default function TournamentsPage() {
@@ -24,6 +25,7 @@ export default function TournamentsPage() {
   const [registeredIds, setRegisteredIds] = useState<number[]>([]);
   const [registeringId, setRegisteringId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [regToast, setRegToast] = useState<string | null>(null);
 
   // Filter states
@@ -43,6 +45,7 @@ export default function TournamentsPage() {
   // Load tournaments from backend API
   const fetchTournaments = async () => {
     setIsLoading(true);
+    setApiError(null);
     try {
       const data = await tournamentApi.getAll();
       if (data && data.length > 0) {
@@ -50,8 +53,9 @@ export default function TournamentsPage() {
       } else {
         setTournaments([]);
       }
-    } catch (err: unknown) {
+    } catch (err: any) {
       console.warn("Could not reach backend API:", err);
+      setApiError(err?.message || "Failed to load tournament fixtures from server. Please try refreshing.");
       setTournaments([]);
     } finally {
       setIsLoading(false);
@@ -373,6 +377,25 @@ export default function TournamentsPage() {
           </div>
         </div>
       </div>
+
+      {/* Visible API Connection Error Banner */}
+      {apiError && (
+        <div className="mb-6 rounded-2xl border border-red-500/50 bg-red-950/80 p-4 text-center text-red-200 flex items-center justify-between shadow-xl">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
+            <div className="text-left">
+              <p className="font-bold text-sm">Failed to connect to tournament service</p>
+              <p className="text-xs text-red-300">{apiError}</p>
+            </div>
+          </div>
+          <button
+            onClick={fetchTournaments}
+            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-all shrink-0 cursor-pointer shadow"
+          >
+            Retry Connection
+          </button>
+        </div>
+      )}
 
       {/* Tournament Cards Grid */}
       {isLoading ? (
