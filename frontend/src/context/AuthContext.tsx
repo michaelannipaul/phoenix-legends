@@ -7,6 +7,7 @@ import React, {
   useState,
   useCallback,
   useMemo,
+  Suspense,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -81,11 +82,85 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+};
+
+/**
+ * Route-dependent synchronization and unauthorized access guard component.
+ * Rendered inside a Suspense boundary within AuthProvider to satisfy Next.js
+ * static/partial prerendering requirements for usePathname().
+ */
+const AuthRouteSync: React.FC = () => {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, token, role, isLoading, syncLiveProfile } = useAuth();
+
+  // Dynamic live profile re-fetch on route navigation
+  useEffect(() => {
+    const activeToken =
+      typeof window !== "undefined" ? localStorage.getItem("phoenix_token") : null;
+    if (activeToken) {
+      syncLiveProfile(activeToken);
+    }
+  }, [pathname, syncLiveProfile]);
+
+  // Route & response guard for demoted users: automatically redirect with notice
+  useEffect(() => {
+    if (!isLoading && token && user) {
+      const isBoss = user.email === "aniruddhap626@gmail.com";
+      const currentRole = (role || user.role || "player").toLowerCase();
+      const isAdminUser = currentRole === "admin" || isBoss;
+
+      if (pathname?.startsWith("/admin") && !isAdminUser) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      }
+    }
+  }, [isLoading, token, user, role, pathname, router]);
+
+  // Handle 403 Forbidden event from API client: sync live profile and redirect if on restricted page
+  useEffect(() => {
+    const handleForbidden = async () => {
+      const liveUser = await syncLiveProfile();
+      const isBoss = liveUser?.email === "aniruddhap626@gmail.com";
+      const liveRole = (liveUser?.role || "player").toLowerCase();
+      const isAdminUser = liveRole === "admin" || isBoss;
+
+      if (pathname?.startsWith("/admin") && !isAdminUser) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      }
+    };
+
+    window.addEventListener("phoenix-auth-forbidden", handleForbidden);
+    return () => window.removeEventListener("phoenix-auth-forbidden", handleForbidden);
+  }, [syncLiveProfile, pathname, router]);
+
+  return null;
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const pathname = usePathname();
-  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [userId, setUserId] = useState<number | null>(null);
@@ -219,15 +294,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [syncLiveProfile]);
 
-  // Dynamic live profile re-fetch on route navigation
-  useEffect(() => {
-    const activeToken =
-      typeof window !== "undefined" ? localStorage.getItem("phoenix_token") : null;
-    if (activeToken) {
-      syncLiveProfile(activeToken);
-    }
-  }, [pathname, syncLiveProfile]);
-
   // Dynamic live profile re-fetch on window focus
   useEffect(() => {
     const handleFocus = () => {
@@ -240,52 +306,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
   }, [syncLiveProfile]);
-
-  // Route & response guard for demoted users: automatically redirect with notice
-  useEffect(() => {
-    if (!isLoading && token && user) {
-      const isBoss = user.email === "aniruddhap626@gmail.com";
-      const currentRole = (userRole || user.role || "player").toLowerCase();
-      const isAdminUser = currentRole === "admin" || isBoss;
-
-      if (pathname?.startsWith("/admin") && !isAdminUser) {
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
-        }
-        router.replace("/dashboard");
-      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
-        }
-        router.replace("/dashboard");
-      }
-    }
-  }, [isLoading, token, user, userRole, pathname, router]);
-
-  // Handle 403 Forbidden event from API client: sync live profile and redirect if on restricted page
-  useEffect(() => {
-    const handleForbidden = async () => {
-      const liveUser = await syncLiveProfile();
-      const isBoss = liveUser?.email === "aniruddhap626@gmail.com";
-      const liveRole = (liveUser?.role || "player").toLowerCase();
-      const isAdminUser = liveRole === "admin" || isBoss;
-
-      if (pathname?.startsWith("/admin") && !isAdminUser) {
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
-        }
-        router.replace("/dashboard");
-      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
-        }
-        router.replace("/dashboard");
-      }
-    };
-
-    window.addEventListener("phoenix-auth-forbidden", handleForbidden);
-    return () => window.removeEventListener("phoenix-auth-forbidden", handleForbidden);
-  }, [syncLiveProfile, pathname, router]);
 
   const setModalMode = useCallback((mode: "login" | "signup" | "register") => {
     setAuthModalMode(mode === "register" ? "signup" : mode);
@@ -407,17 +427,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   return (
     <AuthContext.Provider value={contextValue}>
+      <Suspense fallback={null}>
+        <AuthRouteSync />
+      </Suspense>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return context;
 };
 
 export default AuthContext;
