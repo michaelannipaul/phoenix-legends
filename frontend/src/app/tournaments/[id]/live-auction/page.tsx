@@ -220,16 +220,20 @@ export default function LiveAuctionPage() {
   const socketRef = useRef<WebSocket | null>(null);
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Derived user roles & Captain detection
+  // Derived user roles & Captain detection with live DB privilege verification
   const userRoleLower = (user?.role || "").toLowerCase();
-  const isUserAdmin = isAdmin || userRoleLower === "admin";
+  const isBoss = user?.email === "aniruddhap626@gmail.com";
+  const isUserAdmin = isAdmin || userRoleLower === "admin" || isBoss;
+  const hasExecutivePrivilege = userRoleLower === "executive" || isUserAdmin;
+
   const userAssignedFranchise = useMemo(() => {
     if (!user || !roomState?.franchises) return null;
     return roomState.franchises.find((f) => f.owner_id === user.id) || null;
   }, [user, roomState?.franchises]);
 
-  const isUserCaptain = Boolean(userAssignedFranchise);
-  const isUserExecutive = !isUserAdmin && (userRoleLower === "executive" || isUserCaptain);
+  // Live bidding rights strictly require BOTH assigned franchise AND active executive/admin role
+  const isUserCaptain = Boolean(userAssignedFranchise) && hasExecutivePrivilege;
+  const isUserExecutive = !isUserAdmin && isUserCaptain;
   const isUserSpectator = !isUserAdmin && !isUserCaptain;
 
   // Toggle sound (Mute/Unmute audio sound effects)
@@ -589,7 +593,9 @@ export default function LiveAuctionPage() {
       return franchises[0];
     }
 
-    // Executive: strictly their franchise
+    // Executive: strictly their franchise (only if active executive/admin)
+    if (!hasExecutivePrivilege) return null;
+
     if (myFranchise) {
       const live = franchises.find((f) => f.id === myFranchise.id);
       if (live) return live;
@@ -600,7 +606,7 @@ export default function LiveAuctionPage() {
       if (owned) return owned;
     }
     return franchises[0] || null;
-  }, [roomState?.franchises, isUserAdmin, selectedAdminFranchiseId, myFranchise, user]);
+  }, [roomState?.franchises, isUserAdmin, hasExecutivePrivilege, selectedAdminFranchiseId, myFranchise, user]);
 
   // Determine whether current user can submit a bid
   const canBid = useMemo(() => {

@@ -237,6 +237,10 @@ def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
         owner_name = f.owner.name if f.owner else None
         owner_username = f.owner.username if f.owner else None
         owner_email = f.owner.email if f.owner else None
+        owner_role = (f.owner.role.value if hasattr(f.owner.role, "value") else str(f.owner.role)) if f.owner else None
+        is_boss_owner = f.owner.email == "aniruddhap626@gmail.com" if f.owner else False
+        is_captain_active = bool(f.owner and (is_boss_owner or f.owner.role in [UserRole.EXECUTIVE, UserRole.ADMIN]))
+        is_captain_demoted = bool(f.owner_id and f.owner and not is_captain_active)
 
         results.append(
             AuctionFranchiseResponse(
@@ -253,6 +257,8 @@ def get_auction_franchises(tournament_id: int, db: Session = Depends(get_db)):
                 owner_name=owner_name,
                 owner_username=owner_username,
                 owner_email=owner_email,
+                owner_role=owner_role,
+                is_captain_demoted=is_captain_demoted,
             )
         )
     return results
@@ -298,6 +304,10 @@ def create_auction_franchise(
     owner_name = franchise.owner.name if franchise.owner else None
     owner_username = franchise.owner.username if franchise.owner else None
     owner_email = franchise.owner.email if franchise.owner else None
+    owner_role = (franchise.owner.role.value if hasattr(franchise.owner.role, "value") else str(franchise.owner.role)) if franchise.owner else None
+    is_boss_owner = franchise.owner.email == "aniruddhap626@gmail.com" if franchise.owner else False
+    is_captain_active = bool(franchise.owner and (is_boss_owner or franchise.owner.role in [UserRole.EXECUTIVE, UserRole.ADMIN]))
+    is_captain_demoted = bool(franchise.owner_id and franchise.owner and not is_captain_active)
 
     return AuctionFranchiseResponse(
         id=franchise.id,
@@ -313,6 +323,8 @@ def create_auction_franchise(
         owner_name=owner_name,
         owner_username=owner_username,
         owner_email=owner_email,
+        owner_role=owner_role,
+        is_captain_demoted=is_captain_demoted,
     )
 
 
@@ -371,6 +383,11 @@ def update_auction_franchise(
         or 0
     )
 
+    owner_role = (franchise.owner.role.value if hasattr(franchise.owner.role, "value") else str(franchise.owner.role)) if franchise.owner else None
+    is_boss_owner = franchise.owner.email == "aniruddhap626@gmail.com" if franchise.owner else False
+    is_captain_active = bool(franchise.owner and (is_boss_owner or franchise.owner.role in [UserRole.EXECUTIVE, UserRole.ADMIN]))
+    is_captain_demoted = bool(franchise.owner_id and franchise.owner and not is_captain_active)
+
     return AuctionFranchiseResponse(
         id=franchise.id,
         tournament_id=franchise.tournament_id,
@@ -385,6 +402,8 @@ def update_auction_franchise(
         owner_name=franchise.owner.name if franchise.owner else None,
         owner_username=franchise.owner.username if franchise.owner else None,
         owner_email=franchise.owner.email if franchise.owner else None,
+        owner_role=owner_role,
+        is_captain_demoted=is_captain_demoted,
     )
 
 
@@ -456,6 +475,11 @@ def assign_franchise_captain(
         or 0
     )
 
+    owner_role = (franchise.owner.role.value if hasattr(franchise.owner.role, "value") else str(franchise.owner.role)) if franchise.owner else None
+    is_boss_owner = franchise.owner.email == "aniruddhap626@gmail.com" if franchise.owner else False
+    is_captain_active = bool(franchise.owner and (is_boss_owner or franchise.owner.role in [UserRole.EXECUTIVE, UserRole.ADMIN]))
+    is_captain_demoted = bool(franchise.owner_id and franchise.owner and not is_captain_active)
+
     return AuctionFranchiseResponse(
         id=franchise.id,
         tournament_id=franchise.tournament_id,
@@ -470,6 +494,8 @@ def assign_franchise_captain(
         owner_name=franchise.owner.name if franchise.owner else None,
         owner_username=franchise.owner.username if franchise.owner else None,
         owner_email=franchise.owner.email if franchise.owner else None,
+        owner_role=owner_role,
+        is_captain_demoted=is_captain_demoted,
     )
 
 
@@ -547,6 +573,12 @@ def get_my_captain_assignments(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    db.refresh(current_user)
+    is_boss = current_user.email == "aniruddhap626@gmail.com"
+    # User must hold active executive or admin privileges to have live captain rights
+    if current_user.role not in [UserRole.EXECUTIVE, UserRole.ADMIN] and not is_boss:
+        return []
+
     franchises = (
         db.query(AuctionFranchise)
         .join(Tournament, AuctionFranchise.tournament_id == Tournament.id)
@@ -755,9 +787,12 @@ async def auction_websocket_endpoint(
     Real-Time WebSocket Engine for Live IPL-Style Player Auction.
     URL: /api/ws/auction/{tournament_id}?token=<jwt_token>&username=<optional_ign>
     """
+    clean_token = token if isinstance(token, str) else None
+    clean_username = username.strip() if isinstance(username, str) and username.strip() else None
+
     default_spectator_name = (
-        username.strip()
-        if username and username.strip()
+        clean_username
+        if clean_username
         else f"Spectator #{abs(hash(str(id(websocket)))) % 1000:03d}"
     )
 
@@ -771,8 +806,8 @@ async def auction_websocket_endpoint(
     }
 
     # Resolve token from query string or headers
-    if token:
-        payload = decode_access_token(token)
+    if clean_token:
+        payload = decode_access_token(clean_token)
         if payload and "sub" in payload:
             user_id = payload["sub"]
             db = get_db_session()
@@ -793,18 +828,22 @@ async def auction_websocket_endpoint(
                     )
 
                     # Determine Role: HOST (Admin), BUILDER (Executive Franchise Owner), or SPECTATOR
-                    if user.role == UserRole.ADMIN:
+                    is_boss = user.email == "aniruddhap626@gmail.com"
+                    is_admin = user.role == UserRole.ADMIN or is_boss
+                    is_executive = user.role == UserRole.EXECUTIVE
+
+                    if is_admin:
                         user_info["role"] = "HOST"
                         if franchise:
                             user_info["franchise_id"] = franchise.id
                             user_info["franchise_name"] = franchise.team_name
                             user_info["franchise_code"] = franchise.team_short_code
-                    elif user.role == UserRole.EXECUTIVE or franchise:
+                    elif is_executive and franchise and franchise.owner_id == user.id:
+                        # User must BOTH be the assigned Captain AND hold an active executive role
                         user_info["role"] = "BUILDER"
-                        if franchise:
-                            user_info["franchise_id"] = franchise.id
-                            user_info["franchise_name"] = franchise.team_name
-                            user_info["franchise_code"] = franchise.team_short_code
+                        user_info["franchise_id"] = franchise.id
+                        user_info["franchise_name"] = franchise.team_name
+                        user_info["franchise_code"] = franchise.team_short_code
                     else:
                         user_info["role"] = "SPECTATOR"
             finally:
@@ -893,8 +932,32 @@ async def auction_websocket_endpoint(
                             })
                             continue
 
-                        # Authorization check: requesting user must be the assigned Captain or an Admin
-                        if user_role != "HOST" and franchise.owner_id != user_info.get("user_id"):
+                        # Live DB role and active status check for the bidder
+                        current_bidder = (
+                            db.query(User).filter(User.id == user_info.get("user_id")).first()
+                            if user_info.get("user_id")
+                            else None
+                        )
+                        if not current_bidder or not current_bidder.is_active:
+                            await websocket.send_json({
+                                "type": "BID_REJECTED",
+                                "reason": "Account is inactive or invalid.",
+                            })
+                            continue
+
+                        is_bidder_boss = current_bidder.email == "aniruddhap626@gmail.com"
+                        is_bidder_admin = current_bidder.role == UserRole.ADMIN or is_bidder_boss
+                        is_bidder_exec = current_bidder.role == UserRole.EXECUTIVE
+
+                        if not (is_bidder_admin or is_bidder_exec):
+                            await websocket.send_json({
+                                "type": "BID_REJECTED",
+                                "reason": "Executive/Captain privileges revoked. You are no longer authorized to place bids.",
+                            })
+                            continue
+
+                        # Authorization check: non-admin must BOTH be assigned Captain AND active Executive
+                        if not is_bidder_admin and franchise.owner_id != current_bidder.id:
                             await websocket.send_json({
                                 "type": "BID_REJECTED",
                                 "reason": f"You are not authorized as Captain of {franchise.team_name} to place bids.",

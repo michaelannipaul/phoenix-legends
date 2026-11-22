@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
 from app.db.session import get_db
+from app.api.deps import get_current_user
 from app.core.limiter import limiter
 from app.models.user import User, UserRole
 from app.models.otp import OTPVerification
@@ -480,3 +481,17 @@ def resend_otp(
         is_verified=user.is_verified,
         user=UserResponse.model_validate(user),
     )
+
+
+@router.get(
+    "/me",
+    response_model=UserResponse,
+    summary="Get current user live profile",
+    description="Returns the live user profile directly from the database, reflecting real-time role changes.",
+)
+def get_auth_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    db.refresh(current_user)
+    return current_user

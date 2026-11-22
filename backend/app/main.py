@@ -27,6 +27,7 @@ import hmac
 import hashlib
 from typing import Optional
 from contextlib import asynccontextmanager
+from pydantic import BaseModel
 from fastapi import FastAPI, WebSocket, HTTPException, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 import razorpay
@@ -181,11 +182,60 @@ app.add_middleware(
 from sqlalchemy.orm import Session
 
 # Adjust these imports based on your actual file locations
-from app.api.deps import get_db 
-from app.models.user import User 
+from app.api.deps import get_db, get_current_user
+from app.models.user import User, UserRole
 from app.models.match import MatchFixture
 from app.models.registration import Registration
+from app.models.auction_franchise import AuctionFranchise
+from app.schemas.user import UserResponse
 from sqlalchemy import or_
+
+def verify_boss_admin_access(
+    request: Request,
+    boss_email_header: Optional[str] = None,
+    db: Optional[Session] = None
+):
+    """
+    Verifies that the requester is the Boss Admin (aniruddhap626@gmail.com).
+    Supports:
+    1. Direct header: 'boss-email' or 'x-boss-email' == 'aniruddhap626@gmail.com'
+    2. Bearer JWT: Authorization header decoded with matching email 'aniruddhap626@gmail.com'
+    """
+    auth_header = request.headers.get("authorization")
+    req_boss_email = request.headers.get("boss-email") or request.headers.get("x-boss-email")
+    is_boss = boss_email_header == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
+
+    if is_boss:
+        return True
+
+    if not auth_header or not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=403,
+            detail="Access Denied: Super Admin (Boss) authorization required.",
+        )
+
+    token = auth_header.split(" ")[1]
+    try:
+        from app.core.security import decode_access_token
+        token_data = decode_access_token(token)
+        if not token_data:
+            raise HTTPException(status_code=403, detail="Access Denied: Invalid or expired token.")
+
+        email = token_data.get("email")
+        if email == "aniruddhap626@gmail.com":
+            return True
+
+        user_id = token_data.get("sub") or token_data.get("id")
+        if user_id and db:
+            u = db.query(User).filter(User.id == int(user_id)).first()
+            if u and u.email == "aniruddhap626@gmail.com":
+                return True
+
+        raise HTTPException(status_code=403, detail="Access Denied: Super Admin (Boss) privileges required.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=403, detail="Access Denied: Invalid authentication credentials.")
 
 @app.delete("/api/admin/delete-user/{target_email}", tags=["boss-admin"])
 def delete_test_user(
@@ -205,18 +255,233 @@ def delete_test_user(
     return {"status": "success", "message": f"{target_email} deleted. Ready for reuse."}
 
 @app.get("/api/admin/users", tags=["boss-admin"])
-def get_all_users(boss_email: str = Header(None), db: Session = Depends(get_db)):
-    if boss_email != "aniruddhap626@gmail.com":
-        raise HTTPException(status_code=403, detail="Access Denied")
-    users = db.query(User).all()
+def get_all_users(
+    request: Request,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
+    db: Session = Depends(get_db)
+):
+    verify_boss_admin_access(request, boss_email, db)
+    users = db.query(User).order_by(User.created_at.desc()).all()
     return [
         {
+            "id": u.id,
             "name": u.name or u.username or "Unknown",
+            "username": u.username,
             "email": u.email,
+            "game_id": u.game_id,
+            "role": u.role.value if hasattr(u.role, "value") else str(u.role),
             "phone": getattr(u, "whatsapp_number", None) or getattr(u, "phone", None) or "",
+            "is_boss": u.email == "aniruddhap626@gmail.com",
+            "created_at": u.created_at.isoformat() if u.created_at else None,
         }
         for u in users
     ]
+
+@app.get("/api/users/me", response_model=UserResponse, tags=["users"])
+@app.get("/api/auth/me", response_model=UserResponse, tags=["auth"])
+@app.get("/api/me", response_model=UserResponse, tags=["users"])
+def get_live_current_user_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns live authenticated user record from database,
+    guaranteeing that any promoted or demoted role is immediately reflected.
+    """
+    db.refresh(current_user)
+    return current_user
+
+@app.get("/api/admin/users/search", tags=["boss-admin", "admin"])
+@app.get("/api/v1/admin/users/search", tags=["boss-admin", "admin"])
+def search_users_for_admin(
+    q: Optional[str] = None,
+    limit: int = 20,
+    request: Request = None,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
+    db: Session = Depends(get_db),
+):
+    """
+    Search registered users by name, IGN/username, email, or ID for role promotion.
+    Accessible by Boss Admin or authenticated Admin.
+    """
+    auth_header = request.headers.get("authorization") if request else None
+    req_boss_email = (request.headers.get("boss-email") or request.headers.get("x-boss-email")) if request else None
+    is_boss = boss_email == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
+
+    if not is_boss:
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(status_code=403, detail="Administrative privileges required.")
+        token = auth_header.split(" ")[1]
+        try:
+            from app.core.security import decode_access_token
+            token_data = decode_access_token(token)
+            user_id = token_data.get("sub") or token_data.get("id")
+            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
+            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
+                raise HTTPException(status_code=403, detail="Administrative privileges required.")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=403, detail="Invalid authorization token.")
+
+    query = db.query(User).filter(User.is_active == True)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                User.name.ilike(term),
+                User.username.ilike(term),
+                User.email.ilike(term),
+                User.game_id.ilike(term),
+                User.id == int(q.strip()) if q.strip().isdigit() else False,
+            )
+        )
+    users = query.order_by(User.name.asc()).limit(limit).all()
+
+    return [
+        {
+            "id": u.id,
+            "name": u.name,
+            "username": u.username,
+            "email": u.email,
+            "game_id": u.game_id,
+            "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            "is_boss": u.email == "aniruddhap626@gmail.com",
+        }
+        for u in users
+    ]
+
+@app.get("/api/admin/staff-overview", tags=["boss-admin"])
+@app.get("/api/v1/admin/staff-overview", tags=["boss-admin"])
+def get_staff_overview_admin(
+    request: Request,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns categorized lists of all Admins and Executives.
+    Boss-Admin only.
+    """
+    verify_boss_admin_access(request, boss_email, db)
+
+    # 1. Admins: role == 'admin' or email == 'aniruddhap626@gmail.com'
+    admins = db.query(User).filter(
+        or_(User.role == UserRole.ADMIN, User.email == "aniruddhap626@gmail.com")
+    ).all()
+
+    admins_sorted = sorted(
+        admins,
+        key=lambda u: (0 if u.email == "aniruddhap626@gmail.com" else 1, (u.name or u.username or "").lower())
+    )
+
+    admin_list = []
+    for u in admins_sorted:
+        f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+        admin_list.append({
+            "id": u.id,
+            "name": u.name or u.username or "Admin",
+            "username": u.username,
+            "email": u.email,
+            "game_id": u.game_id,
+            "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            "is_boss": u.email == "aniruddhap626@gmail.com",
+            "franchise_name": (f.team_name or f.name) if f else None,
+            "tournament_title": f.tournament.title if (f and f.tournament) else None,
+            "franchise_id": f.id if f else None,
+            "tournament_id": f.tournament_id if f else None,
+        })
+
+    # 2. Executives: role == 'executive' and email != 'aniruddhap626@gmail.com'
+    executives = db.query(User).filter(
+        User.role == UserRole.EXECUTIVE,
+        User.email != "aniruddhap626@gmail.com"
+    ).order_by(User.name.asc()).all()
+
+    exec_list = []
+    for u in executives:
+        f = db.query(AuctionFranchise).filter(AuctionFranchise.owner_id == u.id).first()
+        exec_list.append({
+            "id": u.id,
+            "name": u.name or u.username or "Executive",
+            "username": u.username,
+            "email": u.email,
+            "game_id": u.game_id,
+            "role": u.role.value if hasattr(u.role, "value") else str(u.role),
+            "is_boss": False,
+            "franchise_name": (f.team_name or f.name) if f else None,
+            "tournament_title": f.tournament.title if (f and f.tournament) else None,
+            "franchise_id": f.id if f else None,
+            "tournament_id": f.tournament_id if f else None,
+        })
+
+    return {
+        "admins": admin_list,
+        "executives": exec_list,
+        "total_admins": len(admin_list),
+        "total_executives": len(exec_list),
+    }
+
+class UserRoleUpdateBody(BaseModel):
+    role: str
+
+@app.patch("/api/admin/users/{user_id}/role", tags=["boss-admin"])
+@app.patch("/api/v1/admin/users/{user_id}/role", tags=["boss-admin"])
+def update_user_role_admin(
+    user_id: int,
+    payload: UserRoleUpdateBody,
+    request: Request,
+    boss_email: Optional[str] = Header(None, alias="boss-email"),
+    db: Session = Depends(get_db),
+):
+    """
+    Promotes or demotes a user between 'admin', 'executive', and 'player' ('user').
+    Restricted to Boss Admin. Boss Admin (aniruddhap626@gmail.com) cannot be demoted.
+    """
+    verify_boss_admin_access(request, boss_email, db)
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(
+            status_code=404,
+            detail=f"User with ID {user_id} not found."
+        )
+
+    target_role_str = payload.role.strip().lower()
+    if target_role_str == "user":
+        target_role_str = "player"
+
+    valid_roles = ["admin", "executive", "player"]
+    if target_role_str not in valid_roles:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid role '{payload.role}'. Must be one of: {', '.join(valid_roles)}."
+        )
+
+    # Protect Boss Admin from self-demotion
+    if target_user.email == "aniruddhap626@gmail.com":
+        if target_role_str != "admin":
+            raise HTTPException(
+                status_code=400,
+                detail="Forbidden: The Super Admin / Boss Admin cannot be demoted or have their admin role revoked."
+            )
+
+    target_user.role = UserRole(target_role_str)
+    db.commit()
+    db.refresh(target_user)
+
+    return {
+        "status": "success",
+        "message": f"User {target_user.email} role updated to '{target_role_str}'.",
+        "user": {
+            "id": target_user.id,
+            "name": target_user.name,
+            "username": target_user.username,
+            "email": target_user.email,
+            "role": target_user.role.value if hasattr(target_user.role, "value") else str(target_user.role),
+            "is_boss": target_user.email == "aniruddhap626@gmail.com",
+        }
+    }
+
 
 @app.get("/api/admin/user-stats/{email}", tags=["boss-admin"])
 def get_user_stats(
@@ -485,13 +750,14 @@ app.include_router(auction_v1.router, prefix="/api/v1/auction", tags=["Auction"]
 async def root_auction_ws_alias(
     websocket: WebSocket,
     tournament_id: int,
-    token: str = None,
+    token: Optional[str] = None,
+    username: Optional[str] = None,
 ):
     """
     Direct root alias for the live tournament auction WebSocket.
     """
     from app.api.v1.auction import auction_websocket_endpoint
-    await auction_websocket_endpoint(websocket, tournament_id, token)
+    await auction_websocket_endpoint(websocket, tournament_id, token=token, username=username)
 
 
 @app.get("/", tags=["Root"])

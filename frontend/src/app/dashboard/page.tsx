@@ -9,6 +9,8 @@ import {
   Shield,
   User,
   LayoutDashboard,
+  AlertCircle,
+  X,
 } from "lucide-react";
 
 import LoadingSpinner from "@/components/LoadingSpinner";
@@ -17,6 +19,18 @@ export default function DashboardPage() {
   const router = useRouter();
   const { user, isAuthenticated, isLoading: authLoading, isAdmin } = useAuth();
   const [viewMode, setViewMode] = useState<"admin" | "player">("admin");
+  const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
+
+  // Check for permission update notice from route guards
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const notice = sessionStorage.getItem("permission_notice");
+      if (notice) {
+        setPermissionNotice(notice);
+        sessionStorage.removeItem("permission_notice");
+      }
+    }
+  }, []);
 
   // Enforce strict route protection: redirect unauthenticated users to /login
   useEffect(() => {
@@ -40,6 +54,22 @@ export default function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {/* Dynamic Permission Notice Toast */}
+      {permissionNotice && (
+        <div className="mb-6 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-950/40 p-3.5 text-xs text-amber-200 shadow-lg animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="font-semibold">{permissionNotice}</span>
+          </div>
+          <button
+            onClick={() => setPermissionNotice(null)}
+            className="text-neutral-400 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Role-Based Switcher Header (if user is Administrator) */}
       {isAdmin && (
         <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 rounded-xl border border-[#2b2b36] bg-black/40 backdrop-blur-md">

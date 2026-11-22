@@ -1,5 +1,6 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 import {
+  User,
   AuthResponse,
   LoginPayload,
   RegisterPayload,
@@ -32,6 +33,8 @@ import {
   AuctionStatus,
   CaptainAssignment,
   UserSearchItem,
+  StaffMember,
+  StaffOverviewResponse,
 } from "@/types";
 
 
@@ -76,6 +79,14 @@ apiClient.interceptors.response.use(
         localStorage.removeItem("phoenix_token");
         localStorage.removeItem("phoenix_user");
         window.dispatchEvent(new Event("phoenix-auth-logout"));
+      }
+    } else if (error.response?.status === 403) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("phoenix-auth-forbidden", {
+            detail: error.response?.data?.detail,
+          })
+        );
       }
     }
     return Promise.reject(error);
@@ -173,6 +184,23 @@ export const authApi = {
   async verifyOtp(payload: VerifyOtpPayload): Promise<VerifyOtpResponse> {
     const response = await apiClient.post<VerifyOtpResponse>("/auth/verify-otp", payload);
     return response.data;
+  },
+
+  /**
+   * Fetch live authenticated user profile from /auth/me (or /users/me).
+   * Ensures the live role in the database is returned immediately.
+   */
+  async getMe(): Promise<User> {
+    try {
+      const response = await apiClient.get<User>("/auth/me");
+      return response.data;
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        const fallback = await apiClient.get<User>("/users/me");
+        return fallback.data;
+      }
+      throw err;
+    }
   },
 
   /**
@@ -972,4 +1000,53 @@ export const updateTournamentStatusAdmin = async (
     throw new Error(errData.detail || "Failed to update tournament status");
   }
   return response.json();
+};
+
+export const getStaffOverview = async (): Promise<StaffOverviewResponse> => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'boss-email': 'aniruddhap626@gmail.com',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${API_BASE_URL}/admin/staff-overview`, {
+    method: 'GET',
+    headers,
+  });
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || "Failed to fetch staff overview");
+  }
+  return response.json();
+};
+
+export const updateUserRoleAdmin = async (
+  userId: number,
+  role: 'admin' | 'executive' | 'player' | string
+): Promise<{ status: string; message: string; user: StaffMember }> => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'boss-email': 'aniruddhap626@gmail.com',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${API_BASE_URL}/admin/users/${userId}/role`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ role }),
+  });
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.detail || "Failed to update user role");
+  }
+  return response.json();
+};
+
+export const staffApi = {
+  getOverview: getStaffOverview,
+  updateRole: updateUserRoleAdmin,
 };

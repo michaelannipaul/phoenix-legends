@@ -9,6 +9,7 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Plus,
   Trash2,
   ExternalLink,
@@ -865,7 +866,14 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {f.owner_id && (f.is_captain_demoted || f.owner_role === 'player') && (
+                                <span className="flex items-center gap-1 rounded bg-red-950/90 border border-red-500/70 px-2 py-0.5 text-[10px] font-bold text-red-300 shadow-[0_0_8px_rgba(239,68,68,0.3)]">
+                                  <AlertTriangle className="h-3 w-3 text-red-400 shrink-0" />
+                                  <span>Demoted &mdash; Reassign Captain</span>
+                                </span>
+                              )}
+
                               {f.owner_id && (
                                 <button
                                   type="button"
@@ -889,7 +897,11 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                                     setInlineSearchText("");
                                   }
                                 }}
-                                className="flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 transition-all"
+                                className={`flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                                  f.owner_id && (f.is_captain_demoted || f.owner_role === 'player')
+                                    ? "bg-amber-600 text-white border-amber-400 hover:bg-amber-500 shadow-sm"
+                                    : "bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-500/25"
+                                }`}
                               >
                                 <span>{f.owner_id ? "Change Captain" : "Assign Captain"}</span>
                               </button>

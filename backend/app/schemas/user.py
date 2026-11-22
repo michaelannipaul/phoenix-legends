@@ -67,3 +67,41 @@ class UserSummary(BaseModel):
     role: UserRole
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class StaffMemberResponse(BaseModel):
+    """
+    Response schema for an Admin or Executive staff member.
+    """
+    id: int
+    name: Optional[str] = None
+    username: Optional[str] = None
+    email: EmailStr
+    game_id: Optional[str] = None
+    role: str
+    is_boss: bool = False
+    franchise_name: Optional[str] = None
+    tournament_title: Optional[str] = None
+    franchise_id: Optional[int] = None
+    tournament_id: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StaffOverviewResponse(BaseModel):
+    """
+    Response schema for GET /api/admin/staff-overview.
+    Categorized into admins and executives.
+    """
+    admins: list[StaffMemberResponse]
+    executives: list[StaffMemberResponse]
+    total_admins: int
+    total_executives: int
+
+
+class UserRoleUpdateRequest(BaseModel):
+    """
+    Payload schema for PATCH /api/admin/users/{user_id}/role.
+    """
+    role: str = Field(..., description="Target role: 'admin', 'executive', or 'player'")
+

@@ -83,15 +83,9 @@ def require_admin(
     db: Session = Depends(get_db),
 ) -> User:
     """
-    Dependency that enforces Administrator privileges.
-    Decodes the JWT token and raises a 403 Forbidden exception if the user's role is not 'admin'.
-
-    DATA FLOW:
-    1. Reads Bearer token from the request Authorization header.
-    2. Validates token existence and decodes payload with secret key.
-    3. Inspects token claims ('role'); if not 'admin', immediately raises HTTP 403 Forbidden.
-    4. Verifies database record to confirm account is active and role is confirmed.
-    5. Returns the verified admin User instance.
+    Dependency that enforces Administrator privileges with LIVE Database Role Verification.
+    Validates token signature/expiration, resolves the User from the database, and ensures
+    their current live role in the DB is 'admin' (or super admin aniruddhap626@gmail.com).
     """
     if not token:
         raise HTTPException(
@@ -106,14 +100,6 @@ def require_admin(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials or session has expired",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Decode role claim and verify administrator authorization
-    role = payload.get("role")
-    if role != "admin" and role != UserRole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrative privileges required to perform this action",
         )
 
     # Resolve User ID from payload
@@ -147,7 +133,8 @@ def require_admin(
             detail="Inactive player account",
         )
 
-    if user.role != UserRole.ADMIN:
+    # Live DB Role Verification: check current live role in database record
+    if user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrative privileges required to perform this action",
@@ -161,16 +148,9 @@ def require_executive(
     db: Session = Depends(get_db),
 ) -> User:
     """
-    Dependency that enforces Executive or Administrator privileges.
-    Decodes the JWT token and raises a 403 Forbidden exception if the user's role
-    is neither 'executive' nor 'admin'.
-
-    DATA FLOW:
-    1. Reads Bearer token from the request Authorization header.
-    2. Validates token existence and decodes payload with secret key.
-    3. Inspects token claims ('role'); if not 'executive' or 'admin', raises HTTP 403 Forbidden.
-    4. Verifies database record to confirm account is active and role is confirmed.
-    5. Returns the verified staff User instance (Executive or Admin).
+    Dependency that enforces Executive or Administrator privileges with LIVE Database Role Verification.
+    Validates token signature/expiration, resolves the User from the database, and ensures
+    their current live role in the DB is 'executive' or 'admin' (or super admin aniruddhap626@gmail.com).
     """
     if not token:
         raise HTTPException(
@@ -187,14 +167,7 @@ def require_executive(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    role = payload.get("role")
-    allowed_roles = ["executive", "admin", UserRole.EXECUTIVE, UserRole.ADMIN]
-    if role not in allowed_roles:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Executive or Administrative privileges required to perform this action",
-        )
-
+    # Resolve User ID from payload
     user_id_val = payload.get("id") or payload.get("sub")
     if user_id_val is None:
         raise HTTPException(
@@ -225,7 +198,9 @@ def require_executive(
             detail="Inactive account",
         )
 
-    if user.role not in [UserRole.EXECUTIVE, UserRole.ADMIN]:
+    # Live DB Role Verification: check current live role in database record
+    is_boss = user.email == "aniruddhap626@gmail.com"
+    if user.role not in [UserRole.EXECUTIVE, UserRole.ADMIN] and not is_boss:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Executive or Administrative privileges required to perform this action",

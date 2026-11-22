@@ -42,6 +42,8 @@ class AuctionFranchiseResponse(AuctionFranchiseBase):
     owner_name: Optional[str] = None
     owner_username: Optional[str] = None
     owner_email: Optional[str] = None
+    owner_role: Optional[str] = None
+    is_captain_demoted: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

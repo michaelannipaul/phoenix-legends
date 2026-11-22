@@ -8,6 +8,7 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
   User,
   UserRole,
@@ -75,6 +76,7 @@ export interface AuthContextType {
   verifyOtp: (payload: VerifyOtpPayload) => Promise<VerifyOtpResponse>;
   logout: () => void;
   updateUser: (updatedUser: Partial<User>) => void;
+  syncLiveProfile: (tokenOverride?: string | null) => Promise<User | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -82,6 +84,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const pathname = usePathname();
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [userId, setUserId] = useState<number | null>(null);
@@ -90,8 +94,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<"login" | "signup">("login");
 
+  /**
+   * Logs out user, purges tokens from localStorage, and clears state.
+   */
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    setUserId(null);
+    setUserRole(null);
+    localStorage.removeItem("phoenix_token");
+    localStorage.removeItem("phoenix_user");
+  }, []);
+
+  /**
+   * Synchronizes user profile with the live database (/auth/me or /users/me).
+   * Ensures instant upgrade/revoke of permissions without relying on cached data.
+   */
+  const syncLiveProfile = useCallback(
+    async (tokenOverride?: string | null): Promise<User | null> => {
+      const activeToken =
+        tokenOverride ||
+        (typeof window !== "undefined"
+          ? localStorage.getItem("phoenix_token")
+          : null);
+      if (!activeToken) return null;
+
+      try {
+        const liveUser = await authApi.getMe();
+        if (liveUser) {
+          setUser(liveUser);
+          setUserId(liveUser.id);
+          const liveRole = (liveUser.role as UserRole) || "player";
+          setUserRole(liveRole);
+          try {
+            localStorage.setItem("phoenix_user", JSON.stringify(liveUser));
+          } catch {}
+          return liveUser;
+        }
+      } catch (err: any) {
+        if (err?.response?.status === 401) {
+          logout();
+        }
+      }
+      return null;
+    },
+    [logout]
+  );
+
   // Synchronize session by reading and decoding JWT from localStorage on mount
   useEffect(() => {
+    let activeStoredToken: string | null = null;
     try {
       const storedToken = localStorage.getItem("phoenix_token");
       const storedUser = localStorage.getItem("phoenix_user");
@@ -109,6 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           setUserId(null);
           setUserRole(null);
         } else {
+          activeStoredToken = storedToken;
           setToken(storedToken);
 
           // Extract user id and role from decoded JWT payload
@@ -147,6 +200,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsLoading(false);
     }
 
+    // Immediately trigger live profile synchronization from live DB
+    if (activeStoredToken) {
+      syncLiveProfile(activeStoredToken);
+    }
+
     // Handle force-logout broadcast from API client (e.g. on 401 response)
     const handleForceLogout = () => {
       setToken(null);
@@ -159,7 +217,75 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       window.removeEventListener("phoenix-auth-logout", handleForceLogout);
     };
-  }, []);
+  }, [syncLiveProfile]);
+
+  // Dynamic live profile re-fetch on route navigation
+  useEffect(() => {
+    const activeToken =
+      typeof window !== "undefined" ? localStorage.getItem("phoenix_token") : null;
+    if (activeToken) {
+      syncLiveProfile(activeToken);
+    }
+  }, [pathname, syncLiveProfile]);
+
+  // Dynamic live profile re-fetch on window focus
+  useEffect(() => {
+    const handleFocus = () => {
+      const activeToken =
+        typeof window !== "undefined" ? localStorage.getItem("phoenix_token") : null;
+      if (activeToken) {
+        syncLiveProfile(activeToken);
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [syncLiveProfile]);
+
+  // Route & response guard for demoted users: automatically redirect with notice
+  useEffect(() => {
+    if (!isLoading && token && user) {
+      const isBoss = user.email === "aniruddhap626@gmail.com";
+      const currentRole = (userRole || user.role || "player").toLowerCase();
+      const isAdminUser = currentRole === "admin" || isBoss;
+
+      if (pathname?.startsWith("/admin") && !isAdminUser) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      }
+    }
+  }, [isLoading, token, user, userRole, pathname, router]);
+
+  // Handle 403 Forbidden event from API client: sync live profile and redirect if on restricted page
+  useEffect(() => {
+    const handleForbidden = async () => {
+      const liveUser = await syncLiveProfile();
+      const isBoss = liveUser?.email === "aniruddhap626@gmail.com";
+      const liveRole = (liveUser?.role || "player").toLowerCase();
+      const isAdminUser = liveRole === "admin" || isBoss;
+
+      if (pathname?.startsWith("/admin") && !isAdminUser) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      } else if (pathname?.startsWith("/boss-admin") && !isBoss) {
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("permission_notice", "Your access permissions have been updated.");
+        }
+        router.replace("/dashboard");
+      }
+    };
+
+    window.addEventListener("phoenix-auth-forbidden", handleForbidden);
+    return () => window.removeEventListener("phoenix-auth-forbidden", handleForbidden);
+  }, [syncLiveProfile, pathname, router]);
 
   const setModalMode = useCallback((mode: "login" | "signup" | "register") => {
     setAuthModalMode(mode === "register" ? "signup" : mode);
@@ -222,18 +348,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   /**
-   * Logs out user, purges tokens from localStorage, and clears state.
-   */
-  const logout = useCallback(() => {
-    setToken(null);
-    setUser(null);
-    setUserId(null);
-    setUserRole(null);
-    localStorage.removeItem("phoenix_token");
-    localStorage.removeItem("phoenix_user");
-  }, []);
-
-  /**
    * Updates in-memory user state and synchronizes with localStorage session.
    */
   const updateUser = useCallback((updatedFields: Partial<User>) => {
@@ -256,8 +370,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       id: userId,
       userId,
       role: userRole,
-      isAdmin: userRole === "admin",
-      isExecutive: userRole === "executive" || userRole === "admin",
+      isAdmin: userRole === "admin" || user?.email === "aniruddhap626@gmail.com",
+      isExecutive:
+        userRole === "executive" ||
+        userRole === "admin" ||
+        user?.email === "aniruddhap626@gmail.com",
       isAuthenticated: !!token,
       isLoading,
       isAuthModalOpen,
@@ -270,6 +387,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       verifyOtp,
       logout,
       updateUser,
+      syncLiveProfile,
     }),
     [
       user,
@@ -283,6 +401,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       closeAuthModal,
       logout,
       updateUser,
+      syncLiveProfile,
     ]
   );
 

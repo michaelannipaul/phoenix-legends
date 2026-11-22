@@ -110,6 +110,8 @@ export interface AuctionFranchise {
   owner_name?: string | null;
   owner_username?: string | null;
   owner_email?: string | null;
+  owner_role?: string | null;
+  is_captain_demoted?: boolean;
   players_count?: number;
   created_at?: string;
 }
@@ -519,5 +521,27 @@ export interface PlatformStatsUpdatePayload {
   active_competitors?: number;
   tournaments_hosted?: number;
 }
+
+export interface StaffMember {
+  id: number;
+  name?: string | null;
+  username?: string | null;
+  email: string;
+  game_id?: string | null;
+  role: 'admin' | 'executive' | 'player' | string;
+  is_boss?: boolean;
+  franchise_name?: string | null;
+  tournament_title?: string | null;
+  franchise_id?: number | null;
+  tournament_id?: number | null;
+}
+
+export interface StaffOverviewResponse {
+  admins: StaffMember[];
+  executives: StaffMember[];
+  total_admins: number;
+  total_executives: number;
+}
+
 
 
