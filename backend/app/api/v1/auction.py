@@ -314,6 +314,11 @@ def create_auction_franchise(
     response_model=AuctionFranchiseResponse,
     summary="Update an auction franchise (Admin only)",
 )
+@router.put(
+    "/admin/tournaments/{tournament_id}/auction/franchises/{franchise_id}",
+    response_model=AuctionFranchiseResponse,
+    summary="Update an auction franchise (Admin route alias)",
+)
 def update_auction_franchise(
     tournament_id: int,
     franchise_id: int,
@@ -379,6 +384,10 @@ def update_auction_franchise(
     "/tournaments/{tournament_id}/auction/franchises/{franchise_id}",
     summary="Delete an auction franchise (Admin only)",
 )
+@router.delete(
+    "/admin/tournaments/{tournament_id}/auction/franchises/{franchise_id}",
+    summary="Delete an auction franchise (Admin route alias)",
+)
 def delete_auction_franchise(
     tournament_id: int,
     franchise_id: int,
@@ -396,16 +405,41 @@ def delete_auction_franchise(
     if not franchise:
         raise HTTPException(status_code=404, detail="Franchise not found")
 
-    # Reset any players sold to this franchise
-    db.query(Registration).filter(Registration.sold_to_franchise_id == franchise_id).update({
+    # Safely handle foreign key dependencies:
+    # 1. Reset any players drafted or sold to this franchise
+    db.query(Registration).filter(
+        Registration.tournament_id == tournament_id,
+        Registration.sold_to_franchise_id == franchise_id,
+    ).update({
         Registration.sold_to_franchise_id: None,
         Registration.sold_price: None,
         Registration.auction_status: AuctionStatus.PENDING,
-    })
+    }, synchronize_session="fetch")
+
+    # 2. Clear any active bids or room references held by this franchise in live memory
+    room = auction_manager.rooms.get(tournament_id)
+    if room:
+        if room.highest_bidder_franchise and room.highest_bidder_franchise.get("id") == franchise_id:
+            room.highest_bidder_franchise = None
+            room.current_bid = 0.0
+            if room.current_player:
+                room.next_bid = float(room.current_player.get("base_price", 0.20))
+        # Filter bid history to clear records if needed
+        room.bid_history = [
+            b for b in room.bid_history
+            if b.get("franchise_id") != franchise_id and (
+                not b.get("highest_bidder") or b["highest_bidder"].get("id") != franchise_id
+            )
+        ]
 
     db.delete(franchise)
     db.commit()
-    return {"message": "Franchise deleted successfully"}
+    return {
+        "status": "success",
+        "message": f"Franchise '{franchise.team_name or franchise.name}' deleted successfully",
+        "franchise_id": franchise_id,
+        "tournament_id": tournament_id,
+    }
 
 
 # ==========================================================================

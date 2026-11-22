@@ -192,10 +192,11 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
 
     try {
       setSaving(true);
+      setErrorMsg(null);
       await auctionApi.deleteFranchise(tournament.id, franchiseId);
       setSuccessMsg(`Deleted franchise ${teamName}`);
       setTimeout(() => setSuccessMsg(null), 3000);
-      loadData();
+      await loadData();
       if (onSuccess) onSuccess();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to delete franchise";

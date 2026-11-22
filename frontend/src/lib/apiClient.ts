@@ -638,11 +638,21 @@ export const auctionApi = {
   async deleteFranchise(
     tournamentId: number,
     franchiseId: number
-  ): Promise<{ message: string }> {
-    const response = await apiClient.delete<{ message: string }>(
-      `/admin/tournaments/${tournamentId}/auction/franchises/${franchiseId}`
-    );
-    return response.data;
+  ): Promise<{ message?: string; status?: string }> {
+    try {
+      const response = await apiClient.delete<{ message?: string; status?: string }>(
+        `/admin/tournaments/${tournamentId}/auction/franchises/${franchiseId}`
+      );
+      return response.data;
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        const fallback = await apiClient.delete<{ message?: string; status?: string }>(
+          `/tournaments/${tournamentId}/auction/franchises/${franchiseId}`
+        );
+        return fallback.data;
+      }
+      throw err;
+    }
   },
 
   /**
