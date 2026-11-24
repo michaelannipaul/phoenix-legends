@@ -95,6 +95,9 @@ def _format_auction_player(reg: Registration) -> AuctionPlayerResponse:
         sold_price=reg.sold_price,
         auction_status=reg.auction_status or AuctionStatus.PENDING,
         ovr_rating=getattr(reg, "ovr_rating", None) or 75,
+        team_name=getattr(reg, "team_name", None),
+        teammates=getattr(reg, "teammates", None) or [],
+        custom_responses=getattr(reg, "custom_responses", None) or {},
     )
 
 

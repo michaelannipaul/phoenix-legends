@@ -1,4 +1,26 @@
 export type GameType = "FC" | "PES";
+export type MatchFormat = "individual" | "coop" | "auction";
+
+export interface RegistrationCustomField {
+  id: string;
+  key?: string;
+  label: string;
+  type?: "text" | "number" | "select" | "tel" | "url" | "checkbox" | "textarea";
+  field_type?: "text" | "number" | "select" | "tel" | "url" | "checkbox" | "textarea";
+  required?: boolean;
+  placeholder?: string;
+  options?: string[];
+  show_on_auction_card?: boolean;
+}
+
+export interface TournamentRegistrationConfig {
+  allow_team_registration?: boolean;
+  team_size?: number;
+  require_team_name?: boolean;
+  teammate_fields?: string[];
+  auction_banner_note?: string;
+  custom_fields?: RegistrationCustomField[];
+}
 export type TournamentStatus =
   | "DRAFT"
   | "UPCOMING"
@@ -41,6 +63,9 @@ export interface Tournament {
   requires_squad_registration?: boolean;
   knockout_format?: KnockoutFormat | null;
   is_auction?: boolean;
+  match_format?: MatchFormat;
+  team_size?: number;
+  registration_config?: TournamentRegistrationConfig;
   default_purse?: number;
   entry_fee: number;
   prize_pool: number;
@@ -72,6 +97,9 @@ export interface Registration {
   sold_price?: number | null;
   auction_status?: AuctionStatus;
   ovr_rating?: number;
+  team_name?: string | null;
+  teammates?: Array<Record<string, any>> | null;
+  custom_responses?: Record<string, any> | null;
   razorpay_order_id?: string | null;
   razorpay_payment_id?: string | null;
   display_player_name?: string | null;
@@ -153,6 +181,9 @@ export interface AuctionPlayer {
   sold_price?: number | null;
   auction_status: AuctionStatus;
   ovr_rating?: number;
+  team_name?: string | null;
+  teammates?: Array<Record<string, any>> | null;
+  custom_responses?: Record<string, any> | null;
   razorpay_order_id?: string | null;
   razorpay_payment_id?: string | null;
 }
@@ -389,6 +420,9 @@ export interface TournamentCreatePayload {
   requires_squad_registration?: boolean;
   knockout_format?: KnockoutFormat | null;
   is_auction?: boolean;
+  match_format?: MatchFormat;
+  team_size?: number;
+  registration_config?: TournamentRegistrationConfig;
   default_purse?: number;
   entry_fee: number;
   prize_pool: number;
@@ -486,6 +520,9 @@ export interface TournamentOneClickRegisterPayload {
   squad_players?: string[];
   squad_name?: string;
   ovr_rating?: number;
+  team_name?: string | null;
+  teammates?: Array<Record<string, any>> | null;
+  custom_responses?: Record<string, any> | null;
   razorpay_order_id?: string | null;
   razorpay_payment_id?: string | null;
 }
@@ -499,6 +536,9 @@ export interface TournamentRegistrationPayload {
   squad_players?: string[];
   squad_name?: string;
   ovr_rating: number;
+  team_name?: string;
+  teammates?: Array<Record<string, any>>;
+  custom_responses?: Record<string, any>;
 }
 
 export interface RosterCompetitor {
@@ -511,6 +551,9 @@ export interface RosterCompetitor {
   contact_number?: string | null;
   is_confirmed: boolean;
   ovr_rating?: number;
+  team_name?: string | null;
+  teammates?: Array<Record<string, any>> | null;
+  custom_responses?: Record<string, any> | null;
   razorpay_order_id?: string | null;
   razorpay_payment_id?: string | null;
   payment_status: PaymentStatus;

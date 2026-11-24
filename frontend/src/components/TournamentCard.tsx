@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tournament } from "@/types";
-import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel, CreditCard } from "lucide-react";
+import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel, CreditCard, User } from "lucide-react";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { useAuth } from "@/context/AuthContext";
 import { createRazorpayOrder, verifyRazorpayPayment } from "@/lib/apiClient";
@@ -198,12 +198,22 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
             {isFC ? "EA SPORTS FC" : "eFOOTBALL PES"}
           </span>
 
-          {/* Tournament Status Pill */}
-          <div className="flex items-center gap-2">
-            {tournament.is_auction && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-400 border border-amber-500/30">
+          {/* Tournament Status & Format Pills */}
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {(tournament.match_format === "auction" || tournament.is_auction) ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-400 border border-amber-500/30 shadow-[0_0_10px_rgba(245,158,11,0.2)]">
                 <Gavel className="h-3 w-3" />
-                AUCTION
+                LIVE AUCTION DRAFT
+              </span>
+            ) : tournament.match_format === "coop" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-bold text-indigo-400 border border-indigo-500/30 shadow-[0_0_10px_rgba(99,102,241,0.2)]">
+                <Users className="h-3 w-3" />
+                {`${tournament.team_size || 2}v${tournament.team_size || 2} CO-OP`}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-xs font-bold text-cyan-400 border border-cyan-500/30">
+                <User className="h-3 w-3" />
+                1v1 INDIVIDUAL
               </span>
             )}
             {currentStatus === "UPCOMING" && (

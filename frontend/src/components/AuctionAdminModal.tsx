@@ -578,6 +578,18 @@ export const AuctionAdminModal: React.FC<AuctionAdminModalProps> = ({
                               SOLD: {player.sold_to_franchise_name} ({player.sold_price} Cr)
                             </span>
                           )}
+                          {player.custom_responses && Object.keys(player.custom_responses).length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {Object.entries(player.custom_responses).map(([k, v]) => (
+                                <span
+                                  key={k}
+                                  className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-300 font-mono"
+                                >
+                                  {k}: {String(v)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         {/* Tier Selector */}

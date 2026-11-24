@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Tournament, TournamentRegistrationPayload } from "@/types";
+import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
 import { useAuth } from "@/context/AuthContext";
 import { tournamentApi, formatErrorMessage } from "@/lib/apiClient";
 import {
@@ -17,6 +17,9 @@ import {
   ShieldCheck,
   Check,
   Users,
+  Gavel,
+  Eye,
+  BadgeCheck,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import LoadingSpinner from "@/components/LoadingSpinner";
@@ -37,6 +40,13 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
 }) => {
   const { user } = useAuth();
 
+  const isAuction = Boolean(tournament?.match_format === "auction" || tournament?.is_auction);
+  const isCoop = Boolean(tournament?.match_format === "coop");
+  const teamSize = tournament?.team_size || (isCoop ? 2 : 1);
+  const regConfig = tournament?.registration_config || {};
+  const customFields: RegistrationCustomField[] = regConfig.custom_fields || [];
+
+  // Core Solo / Captain Details
   const [name, setName] = useState("");
   const [gameId, setGameId] = useState("");
   const [gameName, setGameName] = useState("");
@@ -44,21 +54,23 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
   const [whatsappNumber, setWhatsappNumber] = useState("");
   const [isAvailableToPlay, setIsAvailableToPlay] = useState(false);
 
-  // Phase 2: 25-Man Squad Builder state
+  // Co-op / Team Registration State
+  const [teamName, setTeamName] = useState("");
+  const [teammates, setTeammates] = useState<
+    Array<{ name: string; game_id: string; game_name: string; contact_number?: string }>
+  >([]);
+
+  // Dynamic Custom Questionnaire / Stat Responses
+  const [customResponses, setCustomResponses] = useState<Record<string, any>>({});
+
+  // 25-Man Squad Builder state
   const [squadName, setSquadName] = useState("");
   const [squadPlayers, setSquadPlayers] = useState<string[]>([]);
   const [newPlayerInput, setNewPlayerInput] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<{
-    name?: string;
-    gameId?: string;
-    gameName?: string;
-    ovrRating?: string;
-    checkbox?: string;
-    squad?: string;
-  }>({});
+  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
   const SAMPLE_SQUAD_PRESET = [
     "L. Messi", "C. Ronaldo", "K. Mbappe", "E. Haaland", "Vinicius Jr.",
@@ -73,7 +85,6 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     if (isOpen && tournament) {
       setName(user?.name || "");
       setGameId(user?.game_id || "");
-      // Pre-fill IGN with username or name if available
       setGameName(user?.username || user?.name || "");
       setOvrRating("80");
       setWhatsappNumber(user?.whatsapp_number || "");
@@ -81,6 +92,29 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       setSquadName(user?.name ? `${user.name}'s Squad` : "Phoenix All-Stars");
       setSquadPlayers([]);
       setNewPlayerInput("");
+      setTeamName("");
+
+      // Initialize partner slots for (team_size - 1) partners
+      const partnerCount = Math.max(0, (tournament.team_size || (tournament.match_format === "coop" ? 2 : 1)) - 1);
+      const initialPartners = Array.from({ length: partnerCount }, () => ({
+        name: "",
+        game_id: "",
+        game_name: "",
+        contact_number: "",
+      }));
+      setTeammates(initialPartners);
+
+      // Pre-fill custom responses if options available
+      const initialCustom: Record<string, any> = {};
+      (tournament.registration_config?.custom_fields || []).forEach((f) => {
+        if (f.field_type === "select" && f.options && f.options.length > 0) {
+          initialCustom[f.id] = f.options[0];
+        } else {
+          initialCustom[f.id] = "";
+        }
+      });
+      setCustomResponses(initialCustom);
+
       setErrorMsg(null);
       setValidationErrors({});
     }
@@ -101,7 +135,11 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     }
     setSquadPlayers((prev) => [...prev, trimmed]);
     setNewPlayerInput("");
-    setValidationErrors((prev) => ({ ...prev, squad: undefined }));
+    setValidationErrors((prev) => {
+      const copy = { ...prev };
+      delete copy.squad;
+      return copy;
+    });
   };
 
   const handleRemovePlayer = (index: number) => {
@@ -110,18 +148,15 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
 
   const handleLoadSampleSquad = () => {
     setSquadPlayers(SAMPLE_SQUAD_PRESET);
-    setValidationErrors((prev) => ({ ...prev, squad: undefined }));
+    setValidationErrors((prev) => {
+      const copy = { ...prev };
+      delete copy.squad;
+      return copy;
+    });
   };
 
   const validate = () => {
-    const errors: {
-      name?: string;
-      gameId?: string;
-      gameName?: string;
-      ovrRating?: string;
-      checkbox?: string;
-      squad?: string;
-    } = {};
+    const errors: Record<string, string> = {};
 
     if (!name.trim()) {
       errors.name = "Full Name is required.";
@@ -141,16 +176,40 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       errors.gameName = "Game Name must be at least 2 characters.";
     }
 
-    const parsedOvr = parseInt(ovrRating, 10);
-    if (!ovrRating || isNaN(parsedOvr)) {
-      errors.ovrRating = "Current OVR / Rating is required.";
-    }
-
     if (!isAvailableToPlay) {
       errors.checkbox = "You must confirm that you are able to play the tournament.";
     }
 
-    if (tournament.requires_squad_registration) {
+    // Co-op team validations
+    if (isCoop) {
+      if (regConfig.require_team_name !== false && (!teamName || teamName.trim().length < 2)) {
+        errors.teamName = "Team Squad Name is required (min 2 characters).";
+      }
+
+      teammates.forEach((tm, idx) => {
+        if (!tm.name.trim()) {
+          errors[`partner_${idx}_name`] = `Partner #${idx + 2} name is required.`;
+        }
+        if (!tm.game_id.trim()) {
+          errors[`partner_${idx}_gameId`] = `Partner #${idx + 2} Game ID is required.`;
+        }
+        if (!tm.game_name.trim()) {
+          errors[`partner_${idx}_gameName`] = `Partner #${idx + 2} IGN is required.`;
+        }
+      });
+    }
+
+    // Required custom fields validation
+    customFields.forEach((cf) => {
+      if (cf.required) {
+        const val = customResponses[cf.id];
+        if (val === undefined || val === null || String(val).trim() === "") {
+          errors[`custom_${cf.id}`] = `${cf.label} is required.`;
+        }
+      }
+    });
+
+    if (tournament.requires_squad_registration && !isAuction) {
       if (squadPlayers.length === 0) {
         errors.squad = "This tournament requires squad registration. Enter at least 1 player (up to 25).";
       } else if (squadPlayers.length > 25) {
@@ -179,7 +238,10 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       whatsapp_number: whatsappNumber.trim() || undefined,
       is_available_to_play: isAvailableToPlay,
       ovr_rating: parseInt(ovrRating, 10) || 75,
-      ...(tournament.requires_squad_registration ? {
+      team_name: isCoop ? teamName.trim() : undefined,
+      teammates: isCoop ? teammates : undefined,
+      custom_responses: Object.keys(customResponses).length > 0 ? customResponses : undefined,
+      ...(tournament.requires_squad_registration && !isAuction ? {
         squad_name: squadName.trim() || `${name.trim()}'s Squad`,
         squad_players: squadPlayers,
       } : {}),
@@ -206,7 +268,8 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     gameId.trim().length >= 2 &&
     gameName.trim().length >= 2 &&
     isAvailableToPlay &&
-    (!tournament.requires_squad_registration || (squadPlayers.length >= 1 && squadPlayers.length <= 25));
+    (!isCoop || (regConfig.require_team_name === false || teamName.trim().length >= 2)) &&
+    (!tournament.requires_squad_registration || isAuction || (squadPlayers.length >= 1 && squadPlayers.length <= 25));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-md animate-fade-in">
@@ -214,43 +277,56 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: "spring", stiffness: 280, damping: 24 }}
-        className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-[#ff5500]/40 bg-[#101015] shadow-[0_0_60px_rgba(255,85,0,0.3)]"
+        className={`relative w-full max-w-2xl overflow-hidden rounded-2xl border bg-[#101015] my-6 ${
+          isAuction
+            ? "border-amber-500/50 shadow-[0_0_60px_rgba(245,158,11,0.25)]"
+            : isCoop
+            ? "border-indigo-500/50 shadow-[0_0_60px_rgba(99,102,241,0.25)]"
+            : "border-[#ff5500]/40 shadow-[0_0_60px_rgba(255,85,0,0.3)]"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Animated Stadium Floodlights & Blueprint Accent */}
         <div className="pointer-events-none absolute inset-0 z-0 opacity-25">
           <AnimatedArenaBg showOverlayPattern={true} className="h-full w-full" />
         </div>
-        <div className="pointer-events-none absolute -bottom-20 -left-20 h-48 w-48 rounded-full bg-cyan-500/10 blur-3xl" />
 
         {/* Modal Header */}
         <div className="relative border-b border-[#22222a] p-6 pb-4">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2.5 py-0.5 rounded-full bg-[#ff5500]/20 border border-[#ff5500]/40 text-[10px] font-black uppercase tracking-wider text-[#ff7722] font-display">
                   {tournament.game_type} ESPORTS
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-950/40 border border-cyan-500/30 text-[10px] font-bold text-cyan-400 font-display">
-                  {tournament.format_type || "Knockout"}
-                </span>
+
+                {isAuction ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] font-bold text-amber-300 font-display flex items-center gap-1 shadow-sm">
+                    <Gavel className="w-3 h-3 text-amber-400" />
+                    LIVE AUCTION DRAFT
+                  </span>
+                ) : isCoop ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-bold text-indigo-300 font-display flex items-center gap-1 shadow-sm">
+                    <Users className="w-3 h-3 text-indigo-400" />
+                    {`${teamSize}v${teamSize} CO-OP TEAM`}
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full bg-cyan-950/40 border border-cyan-500/30 text-[10px] font-bold text-cyan-400 font-display">
+                    1v1 INDIVIDUAL
+                  </span>
+                )}
+
                 <span className="px-2 py-0.5 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-[10px] font-bold text-emerald-400 font-display">
                   {tournament.entry_fee === 0 ? "FREE ENTRY" : `₹${tournament.entry_fee} ENTRY`}
                 </span>
-                {tournament.requires_squad_registration && (
-                  <span className="px-2 py-0.5 rounded-full bg-orange-950/40 border border-orange-500/40 text-[10px] font-bold text-orange-400 font-display">
-                    25-MAN SQUAD
-                  </span>
-                )}
-                {tournament.knockout_format && (
-                  <span className="px-2 py-0.5 rounded-full bg-purple-950/40 border border-purple-500/40 text-[10px] font-bold text-purple-400 font-display">
-                    {tournament.knockout_format === "HOME_AWAY" ? "2-LEG (HOME/AWAY)" : "1-LEG (SINGLE)"}
-                  </span>
-                )}
               </div>
 
               <h2 className="text-xl sm:text-2xl font-display font-black text-white tracking-wide">
-                Tournament Registration
+                {isAuction
+                  ? "Live Auction Draft Pool Entry"
+                  : isCoop
+                  ? `Co-op Team Registration (${teamSize} Players)`
+                  : "Tournament Registration"}
               </h2>
               <p className="text-xs text-neutral-400 font-medium">
                 Enrolling into: <span className="text-neutral-200 font-bold">{tournament.title}</span>
@@ -288,149 +364,483 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
           </div>
         )}
 
-        {/* Registration Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <p className="text-[11px] text-neutral-400 leading-relaxed">
-            Please fill in your competitor entries below. These details will be officially recorded on
-            the tournament roster document for match verification.
-          </p>
+        {/* Adaptive Form Body */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+          {/* Auction Mode Header Banner & Explanation */}
+          {isAuction && (
+            <div className="p-4 rounded-xl bg-gradient-to-r from-amber-950/40 via-[#18150f] to-[#101015] border border-amber-500/40 shadow-[0_0_20px_rgba(245,158,11,0.15)] space-y-2">
+              <div className="flex items-center gap-2 text-amber-300 font-display font-bold text-xs uppercase tracking-wider">
+                <Gavel className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span>Phoenix Live Auction Draft Pool</span>
+              </div>
+              <p className="text-xs text-neutral-300 leading-relaxed">
+                {regConfig.auction_banner_note ||
+                  "You are submitting your player profile into the official Auction Draft Pool. Franchise owners and captains will bid live for your playing rights on stage."}
+              </p>
+            </div>
+          )}
 
-          {/* 1. Full Name */}
-          <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
-              <span className="flex items-center gap-1.5">
+          {/* Co-op Mode Banner & Team Name */}
+          {isCoop && (
+            <div className="p-4 rounded-xl bg-indigo-950/20 border border-indigo-500/30 space-y-3">
+              <div className="flex items-center gap-2 text-indigo-300 font-display font-bold text-xs uppercase tracking-wider">
+                <Users className="w-4 h-4 text-indigo-400" />
+                <span>{`${teamSize}v${teamSize} Co-op Team Registration`}</span>
+              </div>
+              <p className="text-xs text-neutral-300 leading-relaxed">
+                As the Team Captain, register your squad details and teammate roster below. All partners will appear under your official roster.
+              </p>
+
+              {regConfig.require_team_name !== false && (
+                <div className="pt-2">
+                  <label className="block text-xs font-bold text-neutral-200 uppercase tracking-wider mb-1">
+                    Team Squad Name <span className="text-[#ff5500]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={teamName}
+                    onChange={(e) => {
+                      setTeamName(e.target.value);
+                      if (validationErrors.teamName) {
+                        setValidationErrors((prev) => {
+                          const copy = { ...prev };
+                          delete copy.teamName;
+                          return copy;
+                        });
+                      }
+                    }}
+                    placeholder="e.g. Phoenix Titans or Apex Warriors"
+                    className={`w-full bg-[#181822] text-white px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:border-indigo-400 transition-colors ${
+                      validationErrors.teamName ? "border-red-500 bg-red-950/20" : "border-[#2c2c3c]"
+                    }`}
+                  />
+                  {validationErrors.teamName && (
+                    <p className="text-[11px] text-red-400 font-medium mt-1">{validationErrors.teamName}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Captain / Solo Competitor Details Section */}
+          <div className="space-y-4 p-4 rounded-xl bg-[#14141d] border border-[#262635]">
+            <div className="flex items-center justify-between border-b border-[#222232] pb-2">
+              <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider font-display flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-[#ff5500]" />
-                Full Name / Player Name <span className="text-[#ff5500]">*</span>
+                <span>{isCoop ? "Captain / Leader Credentials" : "Competitor Credentials"}</span>
               </span>
-              <span className="text-[10px] text-neutral-500 uppercase font-normal">Real Identity</span>
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (validationErrors.name) {
-                  setValidationErrors((prev) => ({ ...prev, name: undefined }));
-                }
-              }}
-              placeholder="e.g. Alex Morgan"
-              className={`w-full rounded-xl bg-[#16161e] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border transition-all outline-none focus:border-[#ff5500] focus:ring-2 focus:ring-[#ff5500]/30 focus:shadow-[0_0_15px_rgba(255,85,0,0.25)] ${
-                validationErrors.name ? "border-red-500 bg-red-950/10 focus:ring-red-500/30" : "border-[#2c2c38]"
-              }`}
-            />
-            {validationErrors.name && (
-              <p className="text-[11px] text-red-400 font-medium">{validationErrors.name}</p>
-            )}
-          </div>
+              <span className="text-[10px] text-neutral-500 uppercase font-mono">
+                {isCoop ? "Player 1 (Team Leader)" : "Solo Competitor"}
+              </span>
+            </div>
 
-          {/* 2. Game ID (Gamer Tag / PSN / EA ID / Konami ID) */}
-          <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
-              <span className="flex items-center gap-1.5">
-                <Gamepad2 className="w-3.5 h-3.5 text-cyan-400" />
-                Game ID / Gamer Tag <span className="text-[#ff5500]">*</span>
-              </span>
-              <span className="text-[10px] text-neutral-500 uppercase font-normal">
-                {tournament.game_type === "FC" ? "EA ID / PSN / Gamertag" : "Konami ID / User ID"}
-              </span>
-            </label>
-            <input
-              type="text"
-              value={gameId}
-              onChange={(e) => {
-                setGameId(e.target.value);
-                if (validationErrors.gameId) {
-                  setValidationErrors((prev) => ({ ...prev, gameId: undefined }));
-                }
-              }}
-              placeholder={
-                tournament.game_type === "FC"
-                  ? "e.g. EA_AlexPro#99 or PSN: PhoenixAlex"
-                  : "e.g. KONAMI_Alex#1234 or Mobile ID"
-              }
-              className={`w-full rounded-xl bg-[#16161e] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border transition-all outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30 focus:shadow-[0_0_15px_rgba(0,229,255,0.25)] ${
-                validationErrors.gameId ? "border-red-500 bg-red-950/10 focus:ring-red-500/30" : "border-[#2c2c38]"
-              }`}
-            />
-            {validationErrors.gameId && (
-              <p className="text-[11px] text-red-400 font-medium">{validationErrors.gameId}</p>
-            )}
-          </div>
-
-          {/* 3. Game Name (In-Game Nickname / Handle) */}
-          <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
-                Game Name / In-Game Nickname (IGN) <span className="text-[#ff5500]">*</span>
-              </span>
-              <span className="text-[10px] text-neutral-500 uppercase font-normal">Bracket Display Name</span>
-            </label>
-            <input
-              type="text"
-              value={gameName}
-              onChange={(e) => {
-                setGameName(e.target.value);
-                if (validationErrors.gameName) {
-                  setValidationErrors((prev) => ({ ...prev, gameName: undefined }));
-                }
-              }}
-              placeholder="e.g. PhoenixStriker or BlitzKing"
-              className={`w-full rounded-xl bg-[#16161e] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border transition-colors outline-none focus:border-yellow-400 ${
-                validationErrors.gameName ? "border-red-500 bg-red-950/10" : "border-[#2c2c38]"
-              }`}
-            />
-            {validationErrors.gameName && (
-              <p className="text-[11px] text-red-400 font-medium">{validationErrors.gameName}</p>
-            )}
-          </div>
-
-          {/* 4. Current OVR / Rating (Required numerical input) */}
-          <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
-              <span className="flex items-center gap-1.5">
-                <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                Current OVR / Rating <span className="text-[#ff5500]">*</span>
-              </span>
-              <span className="text-[10px] text-amber-400/90 font-mono font-semibold">
-                In-Game Rating
-              </span>
-            </label>
-            <div className="relative">
+            {/* 1. Full Name */}
+            <div className="space-y-1.5">
+              <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
+                <span>Full Name <span className="text-[#ff5500]">*</span></span>
+                <span className="text-[10px] text-neutral-500 font-normal">Real Identity</span>
+              </label>
               <input
-                type="number"
-                value={ovrRating}
+                type="text"
+                value={name}
                 onChange={(e) => {
-                  setOvrRating(e.target.value);
-                  if (validationErrors.ovrRating) {
-                    setValidationErrors((prev) => ({ ...prev, ovrRating: undefined }));
+                  setName(e.target.value);
+                  if (validationErrors.name) {
+                    setValidationErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.name;
+                      return copy;
+                    });
                   }
                 }}
-                placeholder="e.g. 85"
-                className={`w-full rounded-xl bg-[#16161e] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border transition-colors outline-none focus:border-amber-400 font-mono ${
-                  validationErrors.ovrRating ? "border-red-500 bg-red-950/10" : "border-[#2c2c38]"
+                placeholder="e.g. Alex Morgan"
+                className={`w-full rounded-xl bg-[#181822] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border transition-all outline-none focus:border-[#ff5500] ${
+                  validationErrors.name ? "border-red-500 bg-red-950/10" : "border-[#2c2c38]"
                 }`}
               />
-              <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-neutral-500 pointer-events-none">
-                OVR
+              {validationErrors.name && (
+                <p className="text-[11px] text-red-400 font-medium">{validationErrors.name}</p>
+              )}
+            </div>
+
+            {/* 2. Game ID & Game Name */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
+                  <span className="flex items-center gap-1">
+                    <Gamepad2 className="w-3.5 h-3.5 text-cyan-400" />
+                    Game ID <span className="text-[#ff5500]">*</span>
+                  </span>
+                  <span className="text-[10px] text-neutral-500">
+                    {tournament.game_type === "FC" ? "EA ID / Gamertag" : "Konami ID"}
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  value={gameId}
+                  onChange={(e) => {
+                    setGameId(e.target.value);
+                    if (validationErrors.gameId) {
+                      setValidationErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy.gameId;
+                        return copy;
+                      });
+                    }
+                  }}
+                  placeholder={tournament.game_type === "FC" ? "e.g. EA_Alex#99" : "e.g. 1029384756"}
+                  className={`w-full rounded-xl bg-[#181822] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border outline-none focus:border-cyan-400 ${
+                    validationErrors.gameId ? "border-red-500 bg-red-950/10" : "border-[#2c2c38]"
+                  }`}
+                />
+                {validationErrors.gameId && (
+                  <p className="text-[11px] text-red-400 font-medium">{validationErrors.gameId}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
+                  <span className="flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
+                    In-Game Name (IGN) <span className="text-[#ff5500]">*</span>
+                  </span>
+                  <span className="text-[10px] text-neutral-500">Display Handle</span>
+                </label>
+                <input
+                  type="text"
+                  value={gameName}
+                  onChange={(e) => {
+                    setGameName(e.target.value);
+                    if (validationErrors.gameName) {
+                      setValidationErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy.gameName;
+                        return copy;
+                      });
+                    }
+                  }}
+                  placeholder="e.g. BlitzSniper"
+                  className={`w-full rounded-xl bg-[#181822] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border outline-none focus:border-yellow-400 ${
+                    validationErrors.gameName ? "border-red-500 bg-red-950/10" : "border-[#2c2c38]"
+                  }`}
+                />
+                {validationErrors.gameName && (
+                  <p className="text-[11px] text-red-400 font-medium">{validationErrors.gameName}</p>
+                )}
               </div>
             </div>
-            {validationErrors.ovrRating ? (
-              <p className="text-[11px] text-red-400 font-medium">{validationErrors.ovrRating}</p>
-            ) : (
-              <p className="text-[10px] text-neutral-500">
-                Your current in-game team or player overall rating.
-              </p>
-            )}
+
+            {/* WhatsApp Contact */}
+            <div className="space-y-1.5">
+              <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
+                <span className="flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                  WhatsApp / Contact Number
+                </span>
+                <span className="text-[10px] text-neutral-500">Match Alerts & Coordination</span>
+              </label>
+              <input
+                type="text"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                placeholder="e.g. +91 98765 43210"
+                className="w-full rounded-xl bg-[#181822] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border border-[#2c2c38] outline-none focus:border-emerald-400"
+              />
+            </div>
           </div>
 
-          {/* Phase 2: 25-Man Squad Builder (When requires_squad_registration is True) */}
-          {tournament.requires_squad_registration && (
+          {/* Co-op Teammates Partner Cards */}
+          {isCoop && teammates.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-indigo-300 uppercase tracking-wider font-display flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Teammate Roster ({teammates.length} Partners)</span>
+                </span>
+                <span className="text-[10px] text-neutral-400 font-mono">Total Team: {teamSize} Players</span>
+              </div>
+
+              {teammates.map((tm, idx) => (
+                <div key={idx} className="p-3.5 rounded-xl bg-[#14141e] border border-indigo-500/30 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white font-display flex items-center gap-1.5">
+                      <BadgeCheck className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Partner #{idx + 2} Credentials</span>
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono">
+                      Slot {idx + 2} of {teamSize}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-400 uppercase mb-0.5 block">
+                        Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={tm.name}
+                        onChange={(e) => {
+                          const updated = [...teammates];
+                          updated[idx].name = e.target.value;
+                          setTeammates(updated);
+                          if (validationErrors[`partner_${idx}_name`]) {
+                            setValidationErrors((prev) => {
+                              const copy = { ...prev };
+                              delete copy[`partner_${idx}_name`];
+                              return copy;
+                            });
+                          }
+                        }}
+                        placeholder="Partner real name"
+                        className={`w-full bg-[#181824] text-white px-3 py-2 rounded-lg border text-xs outline-none focus:border-indigo-400 ${
+                          validationErrors[`partner_${idx}_name`] ? "border-red-500 bg-red-950/20" : "border-[#2c2c3c]"
+                        }`}
+                      />
+                      {validationErrors[`partner_${idx}_name`] && (
+                        <p className="text-[10px] text-red-400 mt-0.5">{validationErrors[`partner_${idx}_name`]}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-400 uppercase mb-0.5 block">
+                        Gamer Tag / Game ID *
+                      </label>
+                      <input
+                        type="text"
+                        value={tm.game_id}
+                        onChange={(e) => {
+                          const updated = [...teammates];
+                          updated[idx].game_id = e.target.value;
+                          setTeammates(updated);
+                          if (validationErrors[`partner_${idx}_gameId`]) {
+                            setValidationErrors((prev) => {
+                              const copy = { ...prev };
+                              delete copy[`partner_${idx}_gameId`];
+                              return copy;
+                            });
+                          }
+                        }}
+                        placeholder="Partner Game ID"
+                        className={`w-full bg-[#181824] text-white px-3 py-2 rounded-lg border text-xs outline-none focus:border-indigo-400 ${
+                          validationErrors[`partner_${idx}_gameId`] ? "border-red-500 bg-red-950/20" : "border-[#2c2c3c]"
+                        }`}
+                      />
+                      {validationErrors[`partner_${idx}_gameId`] && (
+                        <p className="text-[10px] text-red-400 mt-0.5">{validationErrors[`partner_${idx}_gameId`]}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-400 uppercase mb-0.5 block">
+                        In-Game Name (IGN) *
+                      </label>
+                      <input
+                        type="text"
+                        value={tm.game_name}
+                        onChange={(e) => {
+                          const updated = [...teammates];
+                          updated[idx].game_name = e.target.value;
+                          setTeammates(updated);
+                          if (validationErrors[`partner_${idx}_gameName`]) {
+                            setValidationErrors((prev) => {
+                              const copy = { ...prev };
+                              delete copy[`partner_${idx}_gameName`];
+                              return copy;
+                            });
+                          }
+                        }}
+                        placeholder="Partner IGN"
+                        className={`w-full bg-[#181824] text-white px-3 py-2 rounded-lg border text-xs outline-none focus:border-indigo-400 ${
+                          validationErrors[`partner_${idx}_gameName`] ? "border-red-500 bg-red-950/20" : "border-[#2c2c3c]"
+                        }`}
+                      />
+                      {validationErrors[`partner_${idx}_gameName`] && (
+                        <p className="text-[10px] text-red-400 mt-0.5">{validationErrors[`partner_${idx}_gameName`]}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-400 uppercase mb-0.5 block">
+                        WhatsApp / Contact (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={tm.contact_number || ""}
+                        onChange={(e) => {
+                          const updated = [...teammates];
+                          updated[idx].contact_number = e.target.value;
+                          setTeammates(updated);
+                        }}
+                        placeholder="+91 98765 43210"
+                        className="w-full bg-[#181824] text-white px-3 py-2 rounded-lg border border-[#2c2c3c] text-xs outline-none focus:border-indigo-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Dynamic Custom Questions & Player Stats */}
+          {customFields.length > 0 && (
+            <div className="space-y-3 p-4 rounded-xl bg-[#14141d] border border-[#2b2b3a]">
+              <div className="flex items-center justify-between border-b border-[#222232] pb-2">
+                <span className="text-xs font-bold text-neutral-200 uppercase tracking-wider font-display flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Competition Stats & Profile Questions</span>
+                </span>
+                <span className="text-[10px] text-neutral-500">
+                  {customFields.length} Custom {customFields.length === 1 ? "Field" : "Fields"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {customFields.map((cf) => {
+                  const errorKey = `custom_${cf.id}`;
+                  const hasError = validationErrors[errorKey];
+
+                  return (
+                    <div key={cf.id} className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-neutral-300 font-display flex items-center gap-1">
+                          <span>{cf.label}</span>
+                          {cf.required && <span className="text-[#ff5500]">*</span>}
+                        </label>
+                        {cf.show_on_auction_card && (
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono">
+                            Auction Card
+                          </span>
+                        )}
+                      </div>
+
+                      {cf.field_type === "select" ? (
+                        <select
+                          value={customResponses[cf.id] ?? ""}
+                          onChange={(e) => {
+                            setCustomResponses((prev) => ({ ...prev, [cf.id]: e.target.value }));
+                            if (hasError) {
+                              setValidationErrors((prev) => {
+                                const copy = { ...prev };
+                                delete copy[errorKey];
+                                return copy;
+                              });
+                            }
+                          }}
+                          className={`w-full bg-[#181822] text-white px-3 py-2 rounded-lg border text-xs focus:outline-none focus:border-[#ff5500] ${
+                            hasError ? "border-red-500 bg-red-950/20" : "border-[#2c2c38]"
+                          }`}
+                        >
+                          <option value="">Select option...</option>
+                          {(cf.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : cf.field_type === "textarea" ? (
+                        <textarea
+                          rows={2}
+                          value={customResponses[cf.id] ?? ""}
+                          onChange={(e) => {
+                            setCustomResponses((prev) => ({ ...prev, [cf.id]: e.target.value }));
+                            if (hasError) {
+                              setValidationErrors((prev) => {
+                                const copy = { ...prev };
+                                delete copy[errorKey];
+                                return copy;
+                              });
+                            }
+                          }}
+                          placeholder={cf.placeholder || `Enter ${cf.label}...`}
+                          className={`w-full bg-[#181822] text-white px-3 py-2 rounded-lg border text-xs focus:outline-none focus:border-[#ff5500] ${
+                            hasError ? "border-red-500 bg-red-950/20" : "border-[#2c2c38]"
+                          }`}
+                        />
+                      ) : (
+                        <input
+                          type={cf.field_type === "number" ? "number" : "text"}
+                          value={customResponses[cf.id] ?? ""}
+                          onChange={(e) => {
+                            setCustomResponses((prev) => ({ ...prev, [cf.id]: e.target.value }));
+                            if (hasError) {
+                              setValidationErrors((prev) => {
+                                const copy = { ...prev };
+                                delete copy[errorKey];
+                                return copy;
+                              });
+                            }
+                          }}
+                          placeholder={cf.placeholder || `Enter ${cf.label}...`}
+                          className={`w-full bg-[#181822] text-white px-3 py-2 rounded-lg border text-xs focus:outline-none focus:border-[#ff5500] ${
+                            hasError ? "border-red-500 bg-red-950/20" : "border-[#2c2c38]"
+                          }`}
+                        />
+                      )}
+                      {hasError && (
+                        <p className="text-[10px] text-red-400 font-medium">{hasError}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Live Auction Player Card Preview (For Auction Mode) */}
+          {isAuction && (
+            <div className="p-4 rounded-xl bg-[#0c0c12] border border-amber-500/30 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-amber-400 uppercase tracking-wider font-display flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Auction Draft Stage Card Preview</span>
+                </span>
+                <span className="text-[10px] text-neutral-400">
+                  Visible to Franchise Executives on Live Floor
+                </span>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-gradient-to-br from-[#181824] via-[#121218] to-[#0e0e14] border border-[#2d2d42] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+                <div className="space-y-0.5">
+                  <div className="text-base font-bold text-white font-display flex items-center gap-2">
+                    <span>{gameName.trim() || name.trim() || "Player Handle"}</span>
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                      LOT CANDIDATE
+                    </span>
+                  </div>
+                  <div className="text-xs text-cyan-400 font-mono">
+                    ID: {gameId.trim() || "GAMER_TAG"}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 justify-start sm:justify-end">
+                  {customFields
+                    .filter((f) => f.show_on_auction_card)
+                    .map((f) => (
+                      <span
+                        key={f.id}
+                        className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300 font-mono"
+                      >
+                        {f.label}: {customResponses[f.id] || "—"}
+                      </span>
+                    ))}
+                  {customFields.filter((f) => f.show_on_auction_card).length === 0 && (
+                    <span className="text-[10px] text-neutral-500 italic">
+                      Base Tier Candidate
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Phase 2: 25-Man Squad Builder (When requires_squad_registration is True and not Auction) */}
+          {tournament.requires_squad_registration && !isAuction && (
             <div className="space-y-3 p-4 rounded-xl bg-[#14141d] border border-[#ff5500]/40 shadow-[0_0_20px_rgba(255,85,0,0.1)]">
               <div className="flex items-center justify-between">
                 <label className="flex items-center gap-1.5 text-xs font-bold text-white font-display">
                   <Users className="w-3.5 h-3.5 text-[#ff5500]" />
-                  25-Man Squad Roster <span className="text-[#ff5500]">*</span>
+                  <span>25-Man Squad Roster</span> <span className="text-[#ff5500]">*</span>
                 </label>
                 <span
                   className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
@@ -443,70 +853,49 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
                 </span>
               </div>
 
-              <p className="text-[11px] text-neutral-400 leading-relaxed">
-                This tournament requires official in-game squad registration. Enter up to 25 player names (e.g. L. Messi, C. Ronaldo) for deep match events and golden boot stats.
-              </p>
-
-              {/* Squad Name */}
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">
-                  Club / Squad Name
-                </label>
+              {/* Add Player Input Row */}
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  value={squadName}
-                  onChange={(e) => setSquadName(e.target.value)}
-                  placeholder="e.g. Phoenix Galácticos"
-                  className="w-full rounded-lg bg-[#1a1a24] px-3 py-2 text-xs text-white placeholder-neutral-500 border border-[#2d2d3c] outline-none focus:border-[#ff5500]"
+                  value={newPlayerInput}
+                  onChange={(e) => setNewPlayerInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddPlayer();
+                    }
+                  }}
+                  placeholder="Enter squad player name (e.g. L. Messi)"
+                  disabled={squadPlayers.length >= 25}
+                  className="flex-1 rounded-lg bg-[#1a1a24] px-3 py-2 text-xs text-white placeholder-neutral-500 border border-[#2d2d3c] outline-none focus:border-[#ff5500] disabled:opacity-50"
                 />
+                <button
+                  type="button"
+                  onClick={handleAddPlayer}
+                  disabled={!newPlayerInput.trim() || squadPlayers.length >= 25}
+                  className="px-3.5 py-2 rounded-lg bg-[#ff5500] hover:bg-[#ff6611] disabled:opacity-40 text-white font-display text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Add
+                </button>
               </div>
 
-              {/* Add Player Input Row */}
-              <div className="space-y-1.5">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newPlayerInput}
-                    onChange={(e) => setNewPlayerInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAddPlayer();
-                      }
-                    }}
-                    placeholder="Enter player name (e.g. L. Messi) and press Add"
-                    disabled={squadPlayers.length >= 25}
-                    className="flex-1 rounded-lg bg-[#1a1a24] px-3 py-2 text-xs text-white placeholder-neutral-500 border border-[#2d2d3c] outline-none focus:border-[#ff5500] disabled:opacity-50"
-                  />
+              <div className="flex items-center justify-between text-[11px] pt-1">
+                <button
+                  type="button"
+                  onClick={handleLoadSampleSquad}
+                  className="text-[#ff7722] hover:text-[#ff9944] hover:underline font-semibold cursor-pointer flex items-center gap-1"
+                >
+                  <span>⚡ Quick-Load Pro 25-Man Preset</span>
+                </button>
+                {squadPlayers.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleAddPlayer}
-                    disabled={!newPlayerInput.trim() || squadPlayers.length >= 25}
-                    className="px-3.5 py-2 rounded-lg bg-[#ff5500] hover:bg-[#ff6611] disabled:opacity-40 text-white font-display text-xs font-bold transition-colors cursor-pointer"
+                    onClick={() => setSquadPlayers([])}
+                    className="text-neutral-500 hover:text-red-400 transition-colors cursor-pointer text-[10px]"
                   >
-                    Add
+                    Clear All
                   </button>
-                </div>
-
-                {/* Preset Controls */}
-                <div className="flex items-center justify-between text-[11px] pt-1">
-                  <button
-                    type="button"
-                    onClick={handleLoadSampleSquad}
-                    className="text-[#ff7722] hover:text-[#ff9944] hover:underline font-semibold cursor-pointer flex items-center gap-1"
-                  >
-                    <span>⚡ Quick-Load Pro 25-Man Preset</span>
-                  </button>
-                  {squadPlayers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSquadPlayers([])}
-                      className="text-neutral-500 hover:text-red-400 transition-colors cursor-pointer text-[10px]"
-                    >
-                      Clear All
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* Squad List Badges */}
@@ -544,28 +933,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
             </div>
           )}
 
-          {/* 4. WhatsApp / Contact Number (Optional/Recommended) */}
-          <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-bold text-neutral-300 font-display">
-              <span className="flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                WhatsApp / Phone Number
-              </span>
-              <span className="text-[10px] text-neutral-500 uppercase font-normal">Match Alerts & Coordination</span>
-            </label>
-            <input
-              type="text"
-              value={whatsappNumber}
-              onChange={(e) => setWhatsappNumber(e.target.value)}
-              placeholder="e.g. +91 98765 43210"
-              className="w-full rounded-xl bg-[#16161e] px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 border border-[#2c2c38] transition-colors outline-none focus:border-emerald-400"
-            />
-            <p className="text-[10px] text-neutral-500">
-              Used by tournament coordinators to dispatch lobby codes and match fixtures.
-            </p>
-          </div>
-
-          {/* 5. Mandatory Checkbox: "I am able to play the tournament" */}
+          {/* Mandatory Checkbox: "I confirm that I am able to play" */}
           <div
             className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
               isAvailableToPlay
@@ -577,7 +945,11 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
             onClick={() => {
               setIsAvailableToPlay((prev) => !prev);
               if (validationErrors.checkbox) {
-                setValidationErrors((prev) => ({ ...prev, checkbox: undefined }));
+                setValidationErrors((prev) => {
+                  const copy = { ...prev };
+                  delete copy.checkbox;
+                  return copy;
+                });
               }
             }}
           >
@@ -594,12 +966,15 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
 
               <div className="space-y-0.5 select-none">
                 <p className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <span>I confirm that I am able to play this tournament</span>
+                  <span>
+                    {isAuction
+                      ? "I confirm availability for the Live Auction Draft & scheduled matches"
+                      : "I confirm that I am able to play this tournament"}
+                  </span>
                   <span className="text-[#ff5500] font-black">*</span>
                 </p>
                 <p className="text-[11px] text-neutral-400 leading-snug">
-                  I agree to be present on the scheduled start date, maintain fair play conduct, and
-                  coordinate with tournament administrators.
+                  I agree to be present on the scheduled start date, maintain fair play conduct, and coordinate with tournament administrators.
                 </p>
               </div>
             </div>
@@ -621,12 +996,16 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
 
             <motion.button
               type="submit"
-              whileHover={{ scale: isFormComplete && !loading ? 1.05 : 1 }}
+              whileHover={{ scale: isFormComplete && !loading ? 1.03 : 1 }}
               whileTap={{ scale: isFormComplete && !loading ? 0.98 : 1 }}
               disabled={loading || !isFormComplete}
               className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-display text-xs font-bold uppercase tracking-wider text-white shadow-lg transition-all ${
                 isFormComplete
-                  ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] hover:to-[#ff3300] shadow-[0_0_25px_rgba(255,85,0,0.45)] cursor-pointer"
+                  ? isAuction
+                    ? "bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 shadow-[0_0_25px_rgba(245,158,11,0.45)] cursor-pointer"
+                    : isCoop
+                    ? "bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-[0_0_25px_rgba(99,102,241,0.45)] cursor-pointer"
+                    : "bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] hover:to-[#ff3300] shadow-[0_0_25px_rgba(255,85,0,0.45)] cursor-pointer"
                   : "bg-neutral-800 text-neutral-500 border border-neutral-700 cursor-not-allowed opacity-60"
               }`}
             >
@@ -635,10 +1014,20 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
                   <LoadingSpinner size="sm" variant="football" />
                   <span>Submitting Entry...</span>
                 </>
+              ) : isAuction ? (
+                <>
+                  <Gavel className="w-4 h-4" />
+                  <span>{tournament.entry_fee > 0 ? `Pay ₹${tournament.entry_fee} & Enter Draft` : "Enter Auction Pool"}</span>
+                </>
+              ) : isCoop ? (
+                <>
+                  <Users className="w-4 h-4" />
+                  <span>{tournament.entry_fee > 0 ? `Pay ₹${tournament.entry_fee} & Register Team` : "Register Team Squad"}</span>
+                </>
               ) : (
                 <>
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Confirm & Register</span>
+                  <span>{tournament.entry_fee > 0 ? `Pay ₹${tournament.entry_fee} & Register` : "Confirm & Register"}</span>
                 </>
               )}
             </motion.button>

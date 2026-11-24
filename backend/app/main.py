@@ -66,6 +66,9 @@ def run_safe_startup_migrations(engine):
             ("requires_squad_registration", f"BOOLEAN DEFAULT {bool_false}"),
             ("knockout_format", "VARCHAR(50) DEFAULT 'SINGLE_MATCH'"),
             ("is_auction", f"BOOLEAN DEFAULT {bool_false}"),
+            ("match_format", "VARCHAR(50) DEFAULT 'individual'"),
+            ("team_size", "INTEGER DEFAULT 1"),
+            ("registration_config", "JSON DEFAULT '{}'"),
             ("default_purse", "FLOAT DEFAULT 100.0"),
             ("auto_timer_enabled", f"BOOLEAN DEFAULT {bool_true}"),
             ("no_bid_unsold_seconds", "INTEGER DEFAULT 30"),
@@ -93,6 +96,9 @@ def run_safe_startup_migrations(engine):
             ("contact_number", "VARCHAR(50)"),
             ("is_confirmed", f"BOOLEAN DEFAULT {bool_true}"),
             ("ovr_rating", "INTEGER DEFAULT 75"),
+            ("team_name", "VARCHAR(100)"),
+            ("teammates", "JSON DEFAULT '[]'"),
+            ("custom_responses", "JSON DEFAULT '{}'"),
             ("razorpay_order_id", "VARCHAR(100)"),
             ("razorpay_payment_id", "VARCHAR(100)"),
             ("is_deleted", f"BOOLEAN DEFAULT {bool_false}"),
@@ -673,7 +679,7 @@ class TournamentStatusUpdateBody(_PydanticBaseModel):
 
 
 @app.patch("/api/tournaments/{tournament_id}/status", tags=["tournaments", "admin"])
-@app.patch("/api/tournaments/{tournament_id}", tags=["tournaments", "admin"])
+@app.patch("/api/v1/tournaments/{tournament_id}/status", tags=["tournaments", "admin"])
 def update_tournament_status_admin(
     tournament_id: int,
     payload: TournamentStatusUpdateBody,
@@ -794,6 +800,7 @@ def get_all_tournaments_boss(
 @app.get("/api/admin/registrations", tags=["boss-admin"])
 def get_all_registrations_admin(
     request: Request,
+    tournament_id: Optional[int] = None,
     boss_email: Optional[str] = Header(None, alias="boss-email"),
     db: Session = Depends(get_db),
 ):
@@ -802,7 +809,10 @@ def get_all_registrations_admin(
     """
     verify_boss_admin_access(request, boss_email, db)
 
-    regs = db.query(Registration).all()
+    query = db.query(Registration)
+    if tournament_id is not None:
+        query = query.filter(Registration.tournament_id == tournament_id)
+    regs = query.all()
     results = []
     for r in regs:
         u = None
@@ -827,6 +837,9 @@ def get_all_registrations_admin(
             "phone": r.contact_number or (u.whatsapp_number if u else "—"),
             "game_id": r.game_id or (u.game_id if u else "—"),
             "game_name": r.game_name or (u.username if u else "—"),
+            "team_name": getattr(r, "team_name", None),
+            "teammates": getattr(r, "teammates", None),
+            "custom_responses": getattr(r, "custom_responses", None),
             "payment_status": getattr(r.payment_status, "value", str(r.payment_status)),
             "razorpay_order_id": r.razorpay_order_id or "—",
             "razorpay_payment_id": r.razorpay_payment_id or "—",

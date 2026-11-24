@@ -29,6 +29,20 @@ class TournamentBase(BaseModel):
         default=False,
         description="Whether this tournament utilizes real-time IPL-style auction drafting",
     )
+    match_format: str = Field(
+        default="individual",
+        description="Tournament match format: 'individual', 'coop', or 'auction'",
+    )
+    team_size: int = Field(
+        default=1,
+        ge=1,
+        le=11,
+        description="Players per team: 1 for individual or auction draft pool, 2 for 2v2 co-op, 3 for 3v3 co-op",
+    )
+    registration_config: Optional[dict] = Field(
+        default_factory=dict,
+        description="Custom fields, co-op partner requirements, and auction banner settings",
+    )
     default_purse: float = Field(
         default=100.0,
         ge=0.0,
@@ -56,6 +70,9 @@ class TournamentUpdate(BaseModel):
     requires_squad_registration: Optional[bool] = None
     knockout_format: Optional[KnockoutFormat] = None
     is_auction: Optional[bool] = None
+    match_format: Optional[str] = None
+    team_size: Optional[int] = Field(None, ge=1, le=11)
+    registration_config: Optional[dict] = None
     default_purse: Optional[float] = Field(None, ge=0.0)
     entry_fee: Optional[int] = Field(None, ge=0)
     prize_pool: Optional[float] = Field(None, ge=0.0)

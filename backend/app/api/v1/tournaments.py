@@ -32,7 +32,7 @@ import io
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request, Body
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -52,6 +52,7 @@ from app.models.squad import TournamentSquad, SquadPlayer
 from app.models.match import MatchFixture
 from app.schemas.tournament import (
     TournamentCreate,
+    TournamentUpdate,
     TournamentResponse,
     TournamentStatusUpdate,
 )
@@ -133,6 +134,9 @@ def list_tournaments(
             requires_squad_registration=bool(getattr(t, "requires_squad_registration", False)),
             knockout_format=getattr(t, "knockout_format", KnockoutFormat.SINGLE_MATCH),
             is_auction=bool(getattr(t, "is_auction", False)),
+            match_format=getattr(t, "match_format", "auction" if getattr(t, "is_auction", False) else "individual") or ("auction" if getattr(t, "is_auction", False) else "individual"),
+            team_size=int(getattr(t, "team_size", 1) or 1),
+            registration_config=getattr(t, "registration_config", None) or {},
             default_purse=float(getattr(t, "default_purse", 100.0) or 100.0),
             entry_fee=t.entry_fee,
             prize_pool=t.prize_pool,
@@ -195,13 +199,20 @@ def create_tournament(
     else:
         start_dt = start_dt.astimezone(timezone.utc)
 
+    match_fmt = (getattr(payload, "match_format", None) or ("auction" if getattr(payload, "is_auction", False) else "individual")).lower()
+    is_auc = (match_fmt == "auction") or bool(getattr(payload, "is_auction", False))
+    t_size = int(getattr(payload, "team_size", 1) or (1 if match_fmt in ["individual", "auction"] else 2))
+
     new_tournament = Tournament(
         title=payload.title,
         game_type=payload.game_type,
         format_type=payload.format_type or TournamentFormat.KNOCKOUT,
         requires_squad_registration=bool(payload.requires_squad_registration),
         knockout_format=payload.knockout_format or KnockoutFormat.SINGLE_MATCH,
-        is_auction=bool(payload.is_auction),
+        is_auction=is_auc,
+        match_format=match_fmt,
+        team_size=t_size,
+        registration_config=getattr(payload, "registration_config", None) or {},
         default_purse=float(payload.default_purse or 100.0),
         entry_fee=payload.entry_fee,
         prize_pool=payload.prize_pool,
@@ -222,6 +233,9 @@ def create_tournament(
         requires_squad_registration=bool(new_tournament.requires_squad_registration),
         knockout_format=new_tournament.knockout_format,
         is_auction=bool(new_tournament.is_auction),
+        match_format=new_tournament.match_format,
+        team_size=new_tournament.team_size,
+        registration_config=new_tournament.registration_config or {},
         default_purse=float(new_tournament.default_purse or 100.0),
         entry_fee=new_tournament.entry_fee,
         prize_pool=new_tournament.prize_pool,
@@ -245,6 +259,9 @@ class TournamentRegisterPayload(BaseModel):
     squad_players: Optional[List[str]] = None
     squad: Optional[List[str]] = None
     ovr_rating: Optional[int] = Field(None, description="Player in-game Overall Rating")
+    team_name: Optional[str] = Field(None, description="Team or Club Name for Co-op / Squad tournaments")
+    teammates: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Array of partner/teammate entries for Co-op tournaments")
+    custom_responses: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Answers to custom registration questions")
 
 
 @router.post(
@@ -353,7 +370,62 @@ def register_for_tournament(
     db.commit()
     db.refresh(current_user)
 
-    # Step 5: Check squad registration if required by tournament
+    # Step 5: Format specific & Dynamic validations (Co-op and Custom Fields)
+    t_format = (getattr(tournament, "match_format", None) or ("auction" if getattr(tournament, "is_auction", False) else "individual")).lower()
+    t_size = int(getattr(tournament, "team_size", 1) or 1)
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+
+    submitted_team_name = (payload.team_name or "").strip()
+    submitted_teammates = payload.teammates or []
+    submitted_custom_responses = payload.custom_responses or {}
+
+    # Co-op / Team validations
+    if t_format == "coop" or t_size > 1:
+        require_team_name = reg_cfg.get("require_team_name", True)
+        if require_team_name:
+            if not submitted_team_name or len(submitted_team_name) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Team Name is required for Co-op tournament registration (minimum 2 characters).",
+                )
+        needed_partners = max(1, t_size - 1)
+        if len(submitted_teammates) < needed_partners:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"This {t_size}v{t_size} Co-op tournament requires details for {needed_partners} teammate(s).",
+            )
+        for idx, partner in enumerate(submitted_teammates[:needed_partners], start=1):
+            p_name = (partner.get("name") or partner.get("player_name") or "").strip()
+            p_id = (partner.get("game_id") or partner.get("gamer_tag") or "").strip()
+            if not p_name:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Teammate #{idx} Name is required.",
+                )
+            if not p_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Teammate #{idx} Gamer / In-Game ID is required.",
+                )
+
+    # Dynamic custom fields validation
+    custom_fields = reg_cfg.get("custom_fields", [])
+    if isinstance(custom_fields, list):
+        for field in custom_fields:
+            if not isinstance(field, dict):
+                continue
+            f_key = field.get("key") or field.get("id")
+            f_label = field.get("label") or f_key or "Custom Field"
+            f_req = field.get("required", False)
+            f_val = submitted_custom_responses.get(f_key)
+            if f_req:
+                if f_val is None or (isinstance(f_val, str) and not f_val.strip()) or (isinstance(f_val, bool) and not f_val):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Field '{f_label}' is required.",
+                    )
+
+    # Step 6: Check squad registration if required by tournament
     raw_squad = payload.squad_players or payload.squad or []
     cleaned_squad = [p.strip() for p in raw_squad if p and p.strip()]
     if tournament.requires_squad_registration:
@@ -368,14 +440,14 @@ def register_for_tournament(
                 detail=f"A maximum of 25 players are allowed in your squad. You submitted {len(cleaned_squad)}.",
             )
 
-    # Step 6: Determine initial payment status based on entry_fee
+    # Step 7: Determine initial payment status based on entry_fee
     if tournament.entry_fee == 0:
         initial_payment_status = PaymentStatus.FREE
     else:
         # For paid tournaments, mark as pending awaiting checkout/payment hook
         initial_payment_status = PaymentStatus.PENDING
 
-    # Step 7: Create and commit the registration record with full competitor details
+    # Step 8: Create and commit the registration record with full competitor details
     new_registration = Registration(
         user_id=current_user.id,
         tournament_id=tournament.id,
@@ -386,13 +458,16 @@ def register_for_tournament(
         contact_number=wa or current_user.whatsapp_number,
         is_confirmed=True,
         ovr_rating=submitted_ovr,
+        team_name=submitted_team_name if submitted_team_name else None,
+        teammates=submitted_teammates,
+        custom_responses=submitted_custom_responses,
     )
 
     db.add(new_registration)
     db.commit()
     db.refresh(new_registration)
 
-    # Step 8: Persist TournamentSquad if squad players were provided
+    # Step 9: Persist TournamentSquad if squad players were provided
     if cleaned_squad:
         # Remove any existing squad for this tournament and user to prevent duplicates
         existing_squad = db.query(TournamentSquad).filter(
@@ -487,6 +562,9 @@ def get_all_registrations_admin(
             "Tournament Title",
             "Esports Title",
             "Player Full Name",
+            "Team Name",
+            "Teammates",
+            "Custom Responses",
             "In-Game ID (Gamer Tag)",
             "Game Name (IGN)",
             "WhatsApp / Contact",
@@ -499,11 +577,16 @@ def get_all_registrations_admin(
             t_title = r.tournament.title if r.tournament else f"Tournament #{r.tournament_id}"
             t_game = r.tournament.game_type if r.tournament else "N/A"
             reg_date = r.registration_date.strftime("%Y-%m-%d %H:%M:%S") if r.registration_date else "N/A"
+            teammates_str = "; ".join([f"{t.get('name', '')} ({t.get('game_id', '')})" for t in (r.teammates or []) if isinstance(t, dict)]) if r.teammates else "N/A"
+            custom_str = "; ".join([f"{k}: {v}" for k, v in (r.custom_responses or {}).items()]) if r.custom_responses else "N/A"
             writer.writerow([
                 r.id,
                 t_title,
                 t_game,
                 r.player_name,
+                r.team_name or "N/A",
+                teammates_str,
+                custom_str,
                 r.game_id,
                 r.game_name,
                 r.contact_number or "N/A",
@@ -809,6 +892,93 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
         requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
         knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
         is_auction=bool(getattr(tournament, "is_auction", False)),
+        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
+        team_size=int(getattr(tournament, "team_size", 1) or 1),
+        registration_config=getattr(tournament, "registration_config", None) or {},
+        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
+        entry_fee=tournament.entry_fee,
+        prize_pool=tournament.prize_pool,
+        start_date=tournament.start_date,
+        status=tournament.status,
+        created_at=tournament.created_at,
+        registered_players_count=reg_count,
+    )
+
+
+@router.patch(
+    "/{tournament_id}",
+    response_model=TournamentResponse,
+    summary="Update tournament configuration (Admin only)",
+    description="Updates tournament settings, match format, team size, registration config, and purse.",
+)
+@router.put(
+    "/{tournament_id}",
+    response_model=TournamentResponse,
+    summary="Update tournament configuration (Admin only)",
+)
+def update_tournament(
+    tournament_id: int,
+    payload: TournamentUpdate = Body(...),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> TournamentResponse:
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found.")
+
+    if payload.title is not None:
+        tournament.title = payload.title.strip()
+    if payload.game_type is not None:
+        tournament.game_type = payload.game_type
+    if payload.format_type is not None:
+        tournament.format_type = payload.format_type
+    if payload.requires_squad_registration is not None:
+        tournament.requires_squad_registration = payload.requires_squad_registration
+    if payload.knockout_format is not None:
+        tournament.knockout_format = payload.knockout_format
+    if payload.match_format is not None:
+        tournament.match_format = payload.match_format.lower()
+        if tournament.match_format == "auction":
+            tournament.is_auction = True
+    if payload.is_auction is not None:
+        tournament.is_auction = payload.is_auction
+        if payload.is_auction and tournament.match_format != "auction":
+            tournament.match_format = "auction"
+    if payload.team_size is not None:
+        tournament.team_size = payload.team_size
+    if payload.registration_config is not None:
+        tournament.registration_config = payload.registration_config
+    if payload.default_purse is not None:
+        tournament.default_purse = payload.default_purse
+    if payload.entry_fee is not None:
+        tournament.entry_fee = payload.entry_fee
+    if payload.prize_pool is not None:
+        tournament.prize_pool = payload.prize_pool
+    if payload.start_date is not None:
+        tournament.start_date = payload.start_date
+    if payload.status is not None:
+        tournament.status = payload.status.value if hasattr(payload.status, "value") else str(payload.status)
+
+    db.commit()
+    db.refresh(tournament)
+
+    reg_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.tournament_id == tournament.id, Registration.is_deleted == False)
+        .scalar()
+        or 0
+    )
+    return TournamentResponse(
+        id=tournament.id,
+        title=tournament.title,
+        game_type=tournament.game_type,
+        format_type=tournament.format_type,
+        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
+        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
+        is_auction=bool(getattr(tournament, "is_auction", False)),
+        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
+        team_size=int(getattr(tournament, "team_size", 1) or 1),
+        registration_config=getattr(tournament, "registration_config", None) or {},
         default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
         entry_fee=tournament.entry_fee,
         prize_pool=tournament.prize_pool,
@@ -883,6 +1053,9 @@ def patch_tournament_status(
         requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
         knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
         is_auction=bool(getattr(tournament, "is_auction", False)),
+        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
+        team_size=int(getattr(tournament, "team_size", 1) or 1),
+        registration_config=getattr(tournament, "registration_config", None) or {},
         default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
         entry_fee=tournament.entry_fee,
         prize_pool=tournament.prize_pool,

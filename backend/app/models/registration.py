@@ -11,7 +11,7 @@ Payment Statuses:
 """
 
 import enum
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, ForeignKey, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, ForeignKey, UniqueConstraint, JSON
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.db.session import Base
@@ -96,6 +96,23 @@ class Registration(Base):
         default=75,
         nullable=False,
         doc="Player in-game Overall Rating (OVR)",
+    )
+    team_name = Column(
+        String(100),
+        nullable=True,
+        doc="Team, squad, or club name for Co-op / Team tournament registrations",
+    )
+    teammates = Column(
+        JSON,
+        default=list,
+        nullable=False,
+        doc="Array of partner/teammate objects registered for Co-op / Team formats",
+    )
+    custom_responses = Column(
+        JSON,
+        default=dict,
+        nullable=False,
+        doc="Key-value mapping of answers to dynamic custom registration fields",
     )
 
     # Razorpay Transaction Tracking (Unique strings for payment ledger verification)

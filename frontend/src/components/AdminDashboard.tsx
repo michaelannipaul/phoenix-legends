@@ -17,6 +17,9 @@ import {
   MatchSheet,
   MatchEventInput,
   MatchEventType,
+  MatchFormat,
+  RegistrationCustomField,
+  TournamentRegistrationConfig,
 } from "@/types";
 import {
   ShieldAlert,
@@ -48,6 +51,13 @@ import {
   TrendingUp,
   Gavel,
   Archive,
+  ChevronUp,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  UserCheck,
+  Sliders,
+  CheckSquare,
 } from "lucide-react";
 import { RosterDocumentModal } from "@/components/RosterDocumentModal";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
@@ -134,7 +144,8 @@ export const AdminDashboard: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Form: Create Tournament
+  // Form: Create & Edit Tournament (Dynamic Format & Registration Builder)
+  const [editingTourneyId, setEditingTourneyId] = useState<number | null>(null);
   const [tourneyTitle, setTourneyTitle] = useState("");
   const [tourneyGameType, setTourneyGameType] = useState<GameType>("FC");
   const [tourneyFormatType, setTourneyFormatType] = useState<TournamentFormat>("Group Stage");
@@ -145,6 +156,12 @@ export const AdminDashboard: React.FC = () => {
   const [tourneyStartDate, setTourneyStartDate] = useState("");
   const [tourneyIsAuction, setTourneyIsAuction] = useState<boolean>(false);
   const [tourneyDefaultPurse, setTourneyDefaultPurse] = useState<number>(100.0);
+  const [tourneyMatchFormat, setTourneyMatchFormat] = useState<MatchFormat>("individual");
+  const [tourneyTeamSize, setTourneyTeamSize] = useState<number>(1);
+  const [tourneyRequireTeamName, setTourneyRequireTeamName] = useState<boolean>(true);
+  const [tourneyAuctionBannerNote, setTourneyAuctionBannerNote] = useState<string>("");
+  const [tourneyCustomFields, setTourneyCustomFields] = useState<RegistrationCustomField[]>([]);
+  const [showFormPreview, setShowFormPreview] = useState<boolean>(false);
   const [selectedAuctionTourney, setSelectedAuctionTourney] = useState<Tournament | null>(null);
 
   // Phase 3: Official Match Result & Events Modal
@@ -463,7 +480,180 @@ export const AdminDashboard: React.FC = () => {
   }, [selectedTournamentId, fetchFixtures]);
 
 
-  // Handle Create Tournament
+  // Custom Field Builder Handlers
+  const handleAddCustomField = () => {
+    const newField: RegistrationCustomField = {
+      id: `field_${Date.now()}`,
+      label: "Custom Stat / Info",
+      field_type: "text",
+      placeholder: "",
+      required: false,
+      show_on_auction_card: tourneyMatchFormat === "auction",
+    };
+    setTourneyCustomFields((prev) => [...prev, newField]);
+  };
+
+  const handleUpdateCustomField = (index: number, updates: Partial<RegistrationCustomField>) => {
+    setTourneyCustomFields((prev) =>
+      prev.map((f, i) => (i === index ? { ...f, ...updates } : f))
+    );
+  };
+
+  const handleRemoveCustomField = (index: number) => {
+    setTourneyCustomFields((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleMoveCustomField = (index: number, direction: "up" | "down") => {
+    setTourneyCustomFields((prev) => {
+      const next = [...prev];
+      const targetIndex = direction === "up" ? index - 1 : index + 1;
+      if (targetIndex < 0 || targetIndex >= next.length) return prev;
+      const temp = next[index];
+      next[index] = next[targetIndex];
+      next[targetIndex] = temp;
+      return next;
+    });
+  };
+
+  // Quick Preset Handlers
+  const applyPreset = (presetKey: string) => {
+    if (presetKey === "pes_individual") {
+      setTourneyGameType("PES");
+      setTourneyMatchFormat("individual");
+      setTourneyTeamSize(1);
+      setTourneyIsAuction(false);
+      setTourneyFormatType("Group Stage");
+      setTourneyCustomFields([
+        { id: "efootball_user_id", label: "eFootball User ID", field_type: "text", placeholder: "e.g. 1029384756", required: true },
+        { id: "collective_strength", label: "Collective Strength", field_type: "number", placeholder: "e.g. 3150", required: true },
+        { id: "current_division", label: "Current Division", field_type: "select", options: ["Division 1", "Division 2", "Division 3", "Division 4", "Division 5+"], required: true },
+      ]);
+      setSuccessMsg("Loaded 'eFootball PES 1v1 Individual' preset!");
+    } else if (presetKey === "pes_coop") {
+      setTourneyGameType("PES");
+      setTourneyMatchFormat("coop");
+      setTourneyTeamSize(2);
+      setTourneyRequireTeamName(true);
+      setTourneyIsAuction(false);
+      setTourneyFormatType("Knockout");
+      setTourneyCustomFields([
+        { id: "efootball_user_id", label: "Leader eFootball User ID", field_type: "text", placeholder: "e.g. 1029384756", required: true },
+        { id: "collective_strength", label: "Combined Collective Strength", field_type: "number", placeholder: "e.g. 3180", required: true },
+        { id: "playstyle", label: "Team Playstyle", field_type: "select", options: ["Possession Game", "Quick Counter", "Long Ball Counter", "Out Wide"], required: true },
+      ]);
+      setSuccessMsg("Loaded 'eFootball PES 2v2 Co-op' preset!");
+    } else if (presetKey === "pes_auction") {
+      setTourneyGameType("PES");
+      setTourneyMatchFormat("auction");
+      setTourneyTeamSize(1);
+      setTourneyIsAuction(true);
+      setTourneyDefaultPurse(100.0);
+      setTourneyAuctionBannerNote("Register your player profile for the Phoenix eFootball IPL-Style Auction Draft. Franchise Captains will bid for your contract live!");
+      setTourneyCustomFields([
+        { id: "efootball_user_id", label: "eFootball User ID", field_type: "text", placeholder: "e.g. 1029384756", required: true, show_on_auction_card: true },
+        { id: "primary_position", label: "Primary Position", field_type: "select", options: ["CF", "SS", "LWF", "RWF", "AMF", "CMF", "DMF", "CB", "LB", "RB", "GK"], required: true, show_on_auction_card: true },
+        { id: "collective_strength", label: "Collective Strength", field_type: "number", placeholder: "e.g. 3150", required: true, show_on_auction_card: true },
+        { id: "highest_division", label: "Highest Division", field_type: "select", options: ["Division 1", "Division 2", "Division 3", "Division 4+"], required: true, show_on_auction_card: true },
+      ]);
+      setSuccessMsg("Loaded 'eFootball PES Live Auction' preset!");
+    } else if (presetKey === "fc_individual") {
+      setTourneyGameType("FC");
+      setTourneyMatchFormat("individual");
+      setTourneyTeamSize(1);
+      setTourneyIsAuction(false);
+      setTourneyFormatType("Group Stage");
+      setTourneyCustomFields([
+        { id: "ea_account_id", label: "EA ID / Gamertag", field_type: "text", placeholder: "e.g. Phoenix_Pro99", required: true },
+        { id: "squad_overall", label: "Squad Overall (OVR)", field_type: "number", placeholder: "e.g. 91", required: true },
+        { id: "preferred_formation", label: "Preferred Formation", field_type: "select", options: ["4-3-2-1", "4-2-3-1", "4-4-2", "4-1-2-1-2", "5-2-1-2"], required: true },
+      ]);
+      setSuccessMsg("Loaded 'EA Sports FC 1v1 Individual' preset!");
+    } else if (presetKey === "fc_coop") {
+      setTourneyGameType("FC");
+      setTourneyMatchFormat("coop");
+      setTourneyTeamSize(2);
+      setTourneyRequireTeamName(true);
+      setTourneyIsAuction(false);
+      setTourneyFormatType("Knockout");
+      setTourneyCustomFields([
+        { id: "ea_account_id", label: "Captain EA ID", field_type: "text", placeholder: "e.g. Striker_FC", required: true },
+        { id: "team_overall", label: "Combined Team OVR", field_type: "number", placeholder: "e.g. 92", required: true },
+      ]);
+      setSuccessMsg("Loaded 'EA Sports FC 2v2 Co-op' preset!");
+    } else if (presetKey === "fc_auction") {
+      setTourneyGameType("FC");
+      setTourneyMatchFormat("auction");
+      setTourneyTeamSize(1);
+      setTourneyIsAuction(true);
+      setTourneyDefaultPurse(100.0);
+      setTourneyAuctionBannerNote("Register your Ultimate Team player profile for the Live EA FC Auction. Franchises will draft your talents real-time!");
+      setTourneyCustomFields([
+        { id: "ea_account_id", label: "EA ID / Gamertag", field_type: "text", placeholder: "e.g. Phoenix_Sniper", required: true, show_on_auction_card: true },
+        { id: "primary_position", label: "Primary Position", field_type: "select", options: ["ST", "CF", "LW", "RW", "CAM", "CM", "CDM", "CB", "LB", "RB", "GK"], required: true, show_on_auction_card: true },
+        { id: "squad_ovr", label: "Squad OVR Rating", field_type: "number", placeholder: "e.g. 93", required: true, show_on_auction_card: true },
+        { id: "rivals_division", label: "Rivals Division", field_type: "select", options: ["Elite Division", "Division 1", "Division 2", "Division 3", "Division 4+"], required: true, show_on_auction_card: true },
+      ]);
+      setSuccessMsg("Loaded 'EA Sports FC Live Auction' preset!");
+    }
+  };
+
+  // Start Editing Existing Tournament
+  const handleEditTournament = (tourney: Tournament) => {
+    setEditingTourneyId(tourney.id);
+    setTourneyTitle(tourney.title);
+    setTourneyGameType(tourney.game_type);
+    setTourneyFormatType(tourney.format_type || "Knockout");
+    setTourneyRequiresSquad(tourney.requires_squad_registration || false);
+    setTourneyKnockoutFormat((tourney as any).knockout_format || "SINGLE_MATCH");
+    setTourneyEntryFee(tourney.entry_fee || 0);
+    setTourneyPrizePool(tourney.prize_pool || 0);
+    if (tourney.start_date) {
+      const dt = new Date(tourney.start_date);
+      const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+      const localIso = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+      setTourneyStartDate(localIso);
+    }
+    const isAuction = tourney.match_format === "auction" || Boolean(tourney.is_auction);
+    const mFormat: MatchFormat = tourney.match_format || (isAuction ? "auction" : "individual");
+    setTourneyMatchFormat(mFormat);
+    setTourneyIsAuction(isAuction);
+    setTourneyTeamSize(tourney.team_size || (mFormat === "coop" ? 2 : 1));
+    setTourneyDefaultPurse(tourney.default_purse || 100.0);
+
+    const cfg = tourney.registration_config;
+    if (cfg) {
+      setTourneyRequireTeamName(cfg.require_team_name ?? true);
+      setTourneyAuctionBannerNote(cfg.auction_banner_note || "");
+      setTourneyCustomFields(cfg.custom_fields || []);
+    } else {
+      setTourneyRequireTeamName(true);
+      setTourneyAuctionBannerNote("");
+      setTourneyCustomFields([]);
+    }
+
+    const formElem = document.getElementById("admin-tourney-builder-card");
+    if (formElem) {
+      formElem.scrollIntoView({ behavior: "smooth" });
+    }
+    setSuccessMsg(`Editing Tournament #${tourney.id}: "${tourney.title}". Make modifications and click Save Changes.`);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingTourneyId(null);
+    setTourneyTitle("");
+    setTourneyStartDate("");
+    setTourneyRequiresSquad(false);
+    setTourneyKnockoutFormat("SINGLE_MATCH");
+    setTourneyMatchFormat("individual");
+    setTourneyIsAuction(false);
+    setTourneyTeamSize(1);
+    setTourneyDefaultPurse(100.0);
+    setTourneyAuctionBannerNote("");
+    setTourneyCustomFields([]);
+    setSuccessMsg("Cancelled edit mode.");
+  };
+
+  // Handle Create or Update Tournament
   const handleCreateTournament = async (e: React.FormEvent) => {
     e.preventDefault();
     clearMessages();
@@ -477,31 +667,57 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
 
+    const isAuction = tourneyMatchFormat === "auction" || tourneyIsAuction;
+    const finalTeamSize = tourneyMatchFormat === "coop" ? Math.max(2, tourneyTeamSize) : 1;
+
+    const regConfig: TournamentRegistrationConfig = {
+      allow_team_registration: tourneyMatchFormat === "coop",
+      team_size: finalTeamSize,
+      require_team_name: tourneyMatchFormat === "coop" ? tourneyRequireTeamName : false,
+      teammate_fields: ["player_name", "game_id", "game_name", "contact_number"],
+      custom_fields: tourneyCustomFields,
+      auction_banner_note: isAuction ? tourneyAuctionBannerNote : undefined,
+    };
+
+    const payload = {
+      title: tourneyTitle.trim(),
+      game_type: tourneyGameType,
+      format_type: tourneyFormatType,
+      match_format: tourneyMatchFormat,
+      team_size: finalTeamSize,
+      requires_squad_registration: tourneyRequiresSquad,
+      knockout_format: tourneyKnockoutFormat,
+      is_auction: isAuction,
+      default_purse: Number(tourneyDefaultPurse) || 100.0,
+      entry_fee: Number(tourneyEntryFee) || 0,
+      prize_pool: Number(tourneyPrizePool) || 0,
+      start_date: new Date(tourneyStartDate).toISOString(),
+      registration_config: regConfig,
+    };
+
     setActionLoading(true);
     try {
-      const created = await tournamentApi.create({
-        title: tourneyTitle.trim(),
-        game_type: tourneyGameType,
-        format_type: tourneyFormatType,
-        requires_squad_registration: tourneyRequiresSquad,
-        knockout_format: tourneyKnockoutFormat,
-        is_auction: tourneyIsAuction,
-        default_purse: Number(tourneyDefaultPurse) || 100.0,
-        entry_fee: Number(tourneyEntryFee) || 0,
-        prize_pool: Number(tourneyPrizePool) || 0,
-        start_date: new Date(tourneyStartDate).toISOString(),
-      });
-
-      setSuccessMsg(`Tournament "${created.title}" successfully launched with ${created.format_type} format!`);
-      setTourneyTitle("");
-      setTourneyStartDate("");
-      setTourneyRequiresSquad(false);
-      setTourneyKnockoutFormat("SINGLE_MATCH");
-      setTourneyIsAuction(false);
-      setTourneyDefaultPurse(100.0);
+      if (editingTourneyId) {
+        const updated = await tournamentApi.update(editingTourneyId, payload);
+        setSuccessMsg(`Tournament "${updated.title}" successfully updated!`);
+        handleCancelEdit();
+      } else {
+        const created = await tournamentApi.create(payload);
+        setSuccessMsg(`Tournament "${created.title}" successfully launched with ${created.format_type} (${created.match_format?.toUpperCase() || "INDIVIDUAL"}) format!`);
+        setTourneyTitle("");
+        setTourneyStartDate("");
+        setTourneyRequiresSquad(false);
+        setTourneyKnockoutFormat("SINGLE_MATCH");
+        setTourneyMatchFormat("individual");
+        setTourneyIsAuction(false);
+        setTourneyTeamSize(1);
+        setTourneyDefaultPurse(100.0);
+        setTourneyAuctionBannerNote("");
+        setTourneyCustomFields([]);
+      }
       fetchTournaments();
     } catch (err: unknown) {
-      setErrorMsg(formatErrorMessage(err, "Failed to create tournament."));
+      setErrorMsg(formatErrorMessage(err, editingTourneyId ? "Failed to update tournament." : "Failed to create tournament."));
     } finally {
       setActionLoading(false);
     }
@@ -943,14 +1159,141 @@ export const AdminDashboard: React.FC = () => {
       {/* =================================================================== */}
       {activeTab === "tournaments" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Create Tournament Form */}
-          <div className="lg:col-span-1 rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-6 shadow-xl h-fit">
-            <div className="flex items-center gap-2 mb-4">
-              <Plus className="w-5 h-5 text-[#ff5500]" />
-              <h2 className="text-lg font-bold font-display text-white">Create New Tournament</h2>
+          {/* Create & Edit Tournament Form (Dynamic Format & Custom Field Builder) */}
+          <div
+            id="admin-tourney-builder-card"
+            className="lg:col-span-1 rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md p-6 shadow-xl h-fit space-y-5"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#22222d]">
+              <div className="flex items-center gap-2">
+                <Sliders className="w-5 h-5 text-[#ff5500]" />
+                <h2 className="text-base font-bold font-display text-white">
+                  {editingTourneyId ? `Edit Tournament #${editingTourneyId}` : "Tournament Format & Form Builder"}
+                </h2>
+              </div>
+              {editingTourneyId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="px-2.5 py-1 rounded bg-[#1e1e28] hover:bg-[#282836] text-[11px] font-bold text-neutral-300 border border-[#333345] transition-colors cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            {/* Quick Presets Carousel / Bar */}
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-amber-400" />
+                <span>One-Click Format Presets</span>
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyPreset("pes_individual")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-cyan-300 hover:text-white transition-all text-left"
+                >
+                  PES 1v1 Solo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset("pes_coop")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-indigo-300 hover:text-white transition-all text-left"
+                >
+                  PES 2v2 Co-op
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset("pes_auction")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-amber-300 hover:text-white transition-all text-left"
+                >
+                  PES Auction
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset("fc_individual")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-orange-300 hover:text-white transition-all text-left"
+                >
+                  EA FC 1v1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset("fc_coop")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-purple-300 hover:text-white transition-all text-left"
+                >
+                  EA FC 2v2 Co-op
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset("fc_auction")}
+                  className="px-2 py-1.5 rounded-lg bg-[#14141d] hover:bg-[#1c1c28] border border-[#272738] text-[10px] font-bold text-yellow-300 hover:text-white transition-all text-left"
+                >
+                  EA FC Auction
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleCreateTournament} className="space-y-4">
+              {/* Format Selector Pills */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider">
+                  Competition Mode *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTourneyMatchFormat("individual");
+                      setTourneyTeamSize(1);
+                      setTourneyIsAuction(false);
+                    }}
+                    className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                      tourneyMatchFormat === "individual"
+                        ? "border-cyan-500 bg-cyan-950/40 text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.2)]"
+                        : "border-[#272733] bg-[#121218] text-neutral-400 hover:border-neutral-600"
+                    }`}
+                  >
+                    <div className="text-xs font-bold font-display uppercase tracking-wider">Individual</div>
+                    <div className="text-[10px] text-neutral-500 mt-0.5">1v1 Solo Play</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTourneyMatchFormat("coop");
+                      setTourneyTeamSize(2);
+                      setTourneyIsAuction(false);
+                    }}
+                    className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                      tourneyMatchFormat === "coop"
+                        ? "border-indigo-500 bg-indigo-950/40 text-indigo-300 shadow-[0_0_15px_rgba(99,102,241,0.2)]"
+                        : "border-[#272733] bg-[#121218] text-neutral-400 hover:border-neutral-600"
+                    }`}
+                  >
+                    <div className="text-xs font-bold font-display uppercase tracking-wider">Co-op / Team</div>
+                    <div className="text-[10px] text-neutral-500 mt-0.5">2v2, 3v3+ Squads</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTourneyMatchFormat("auction");
+                      setTourneyTeamSize(1);
+                      setTourneyIsAuction(true);
+                    }}
+                    className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                      tourneyMatchFormat === "auction"
+                        ? "border-amber-500 bg-amber-950/40 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+                        : "border-[#272733] bg-[#121218] text-neutral-400 hover:border-neutral-600"
+                    }`}
+                  >
+                    <div className="text-xs font-bold font-display uppercase tracking-wider">Live Auction</div>
+                    <div className="text-[10px] text-neutral-500 mt-0.5">Draft Floor</div>
+                  </button>
+                </div>
+              </div>
+
               {/* Title */}
               <div>
                 <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
@@ -967,7 +1310,7 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
 
-              {/* Game Title */}
+              {/* Game Title & Format */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
@@ -987,7 +1330,7 @@ export const AdminDashboard: React.FC = () => {
                 {/* Format Type */}
                 <div>
                   <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
-                    Format Type *
+                    Bracket Format *
                   </label>
                   <select
                     id="admin-tourney-format-type"
@@ -1002,84 +1345,58 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Format description helper */}
-              <div className="p-2.5 rounded-lg bg-[#181820] border border-[#2b2b35] text-[11px] text-neutral-400">
-                <span className="text-[#ff5500] font-semibold">Format Guide: </span>
-                {tourneyFormatType === "Group Stage" &&
-                  "Splits players into Group A & B for round-robin matches before advancement."}
-                {tourneyFormatType === "Round Robin" &&
-                  "Every registered competitor faces every other player; standings decide champion."}
-                {tourneyFormatType === "Knockout" &&
-                  "Single-elimination knockout bracket: Quarter-Finals, Semi-Finals, and Grand Final."}
-              </div>
-
-              {/* Phase 2: Squad Registration & Knockout Format Configurations */}
-              <div className="p-3 rounded-xl bg-[#16161f] border border-[#2b2b38] space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label
-                      htmlFor="admin-tourney-squad-toggle"
-                      className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5 cursor-pointer font-display"
-                    >
-                      <Users className="w-3.5 h-3.5 text-[#ff5500]" />
-                      <span>Require 25-Man Squad</span>
-                    </label>
-                    <p className="text-[10px] text-neutral-400 mt-0.5">
-                      Players must submit up to 25 squad players upon entry for deep stats.
-                    </p>
+              {/* Co-op / Team Mode Specifics */}
+              {tourneyMatchFormat === "coop" && (
+                <div className="p-3.5 rounded-xl bg-indigo-950/20 border border-indigo-500/30 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-300 uppercase tracking-wider font-display">
+                    <Users className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Co-op / Team Registration Configuration</span>
                   </div>
-                  <input
-                    type="checkbox"
-                    id="admin-tourney-squad-toggle"
-                    checked={tourneyRequiresSquad}
-                    onChange={(e) => setTourneyRequiresSquad(e.target.checked)}
-                    className="w-4 h-4 accent-[#ff5500] rounded cursor-pointer"
-                  />
-                </div>
 
-                <div className="pt-2 border-t border-[#23232f]">
-                  <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
-                    Knockout Tie Format
-                  </label>
-                  <select
-                    id="admin-tourney-knockout-format"
-                    value={tourneyKnockoutFormat}
-                    onChange={(e) => setTourneyKnockoutFormat(e.target.value as KnockoutFormat)}
-                    className="w-full bg-[#1b1b24] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
-                  >
-                    <option value="SINGLE_MATCH">Single Match (1-Leg Elimination)</option>
-                    <option value="HOME_AWAY">Home & Away (2-Leg Aggregate)</option>
-                  </select>
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                        Team Size (Players)
+                      </label>
+                      <input
+                        type="number"
+                        min="2"
+                        max="11"
+                        value={tourneyTeamSize}
+                        onChange={(e) => setTourneyTeamSize(Math.max(2, parseInt(e.target.value) || 2))}
+                        className="w-full bg-[#1b1b26] text-white px-3 py-2 rounded-lg border border-[#2f2f42] text-xs font-semibold focus:outline-none focus:border-indigo-500"
+                      />
+                      <span className="text-[10px] text-neutral-500">e.g. 2 for 2v2, 3 for 3v3</span>
+                    </div>
 
-              {/* Phase 1: Live IPL-Style Auction Configuration */}
-              <div className="p-3 rounded-xl bg-[#16161f] border border-[#2b2b38] space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label
-                      htmlFor="admin-tourney-auction-toggle"
-                      className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5 cursor-pointer font-display"
-                    >
-                      <Gavel className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Live IPL-Style Auction Tournament</span>
-                    </label>
-                    <p className="text-[10px] text-neutral-400 mt-0.5">
-                      Enables zero-latency bidding floor, franchise purse system, and player categorization.
-                    </p>
+                    <div className="flex flex-col justify-center">
+                      <label className="text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1 flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tourneyRequireTeamName}
+                          onChange={(e) => setTourneyRequireTeamName(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
+                        />
+                        <span>Require Team Name</span>
+                      </label>
+                      <span className="text-[10px] text-neutral-500">
+                        Leader submits team squad name upon entry
+                      </span>
+                    </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    id="admin-tourney-auction-toggle"
-                    checked={tourneyIsAuction}
-                    onChange={(e) => setTourneyIsAuction(e.target.checked)}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                  />
                 </div>
+              )}
 
-                {tourneyIsAuction && (
-                  <div className="pt-2 border-t border-[#23232f]">
-                    <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+              {/* Live Auction Format Specifics */}
+              {tourneyMatchFormat === "auction" && (
+                <div className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-500/30 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300 uppercase tracking-wider font-display">
+                    <Gavel className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Live Auction Draft Stage Settings</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
                       Default Franchise Purse (₹ Cr)
                     </label>
                     <input
@@ -1088,14 +1405,69 @@ export const AdminDashboard: React.FC = () => {
                       min="10.0"
                       value={tourneyDefaultPurse}
                       onChange={(e) => setTourneyDefaultPurse(parseFloat(e.target.value) || 100.0)}
-                      className="w-full bg-[#1b1b24] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs font-semibold focus:outline-none focus:border-amber-500"
+                      className="w-full bg-[#1b1b26] text-white px-3 py-2 rounded-lg border border-[#2f2f42] text-xs font-semibold focus:outline-none focus:border-amber-500"
                     />
                     <span className="text-[10px] text-neutral-500">
-                      Initial budget allocated to each franchise executive (e.g. ₹100.00 Cr).
+                      Standard auction purse assigned to each franchise (e.g. ₹100.00 Cr).
                     </span>
                   </div>
-                )}
-              </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                      Auction Draft Registration Note
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={tourneyAuctionBannerNote}
+                      onChange={(e) => setTourneyAuctionBannerNote(e.target.value)}
+                      placeholder="e.g. Register your player persona for the Live Draft! Franchise executives will bid real-time purse allocations for your rights."
+                      className="w-full bg-[#1b1b26] text-white px-3 py-2 rounded-lg border border-[#2f2f42] text-xs focus:outline-none focus:border-amber-500 placeholder:text-neutral-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Standard Tournament Options (Squad & Knockout) */}
+              {tourneyMatchFormat !== "auction" && (
+                <div className="p-3 rounded-xl bg-[#16161f] border border-[#2b2b38] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label
+                        htmlFor="admin-tourney-squad-toggle"
+                        className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5 cursor-pointer font-display"
+                      >
+                        <Users className="w-3.5 h-3.5 text-[#ff5500]" />
+                        <span>Require 25-Man Squad</span>
+                      </label>
+                      <p className="text-[10px] text-neutral-400 mt-0.5">
+                        Players must submit up to 25 squad players upon entry for deep stats.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      id="admin-tourney-squad-toggle"
+                      checked={tourneyRequiresSquad}
+                      onChange={(e) => setTourneyRequiresSquad(e.target.checked)}
+                      className="w-4 h-4 accent-[#ff5500] rounded cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-[#23232f]">
+                    <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                      Knockout Tie Format
+                    </label>
+                    <select
+                      id="admin-tourney-knockout-format"
+                      value={tourneyKnockoutFormat}
+                      onChange={(e) => setTourneyKnockoutFormat(e.target.value as KnockoutFormat)}
+                      className="w-full bg-[#1b1b24] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs font-semibold focus:outline-none focus:border-[#ff5500]"
+                    >
+                      <option value="SINGLE_MATCH">Single Match (1-Leg Elimination)</option>
+                      <option value="HOME_AWAY">Home & Away (2-Leg Aggregate)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
               {/* Entry Fee & Prize Pool */}
               <div className="grid grid-cols-2 gap-3">
@@ -1144,6 +1516,271 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
 
+              {/* =================================================================== */}
+              {/* DYNAMIC REGISTRATION CUSTOM FIELD BUILDER                           */}
+              {/* =================================================================== */}
+              <div className="p-3.5 rounded-xl bg-[#13131c] border border-[#282838] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-white uppercase tracking-wider font-display flex items-center gap-1.5">
+                      <CheckSquare className="w-3.5 h-3.5 text-[#ff5500]" />
+                      <span>Registration Questions & Custom Stats</span>
+                    </span>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Prompt entrants for stats (OVR, Position, ID, Division) or questionnaire fields.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddCustomField}
+                    className="px-2.5 py-1 rounded-lg bg-[#ff5500]/20 hover:bg-[#ff5500] text-[#ff5500] hover:text-white border border-[#ff5500]/40 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Field</span>
+                  </button>
+                </div>
+
+                {tourneyCustomFields.length === 0 ? (
+                  <div className="p-3 rounded-lg border border-dashed border-[#292939] text-center text-neutral-500 text-xs">
+                    No custom fields added. Entrants will only submit basic gamer tags & contact info.
+                  </div>
+                ) : (
+                  <div className="space-y-3 pt-1">
+                    {tourneyCustomFields.map((field, idx) => (
+                      <div
+                        key={field.id || idx}
+                        className="p-3 rounded-lg bg-[#181824] border border-[#2d2d3e] space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#ff7722] font-mono">
+                            #{idx + 1} Field
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleMoveCustomField(idx, "up")}
+                              disabled={idx === 0}
+                              className="p-1 text-neutral-400 hover:text-white disabled:opacity-30 cursor-pointer"
+                              title="Move Up"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveCustomField(idx, "down")}
+                              disabled={idx === tourneyCustomFields.length - 1}
+                              className="p-1 text-neutral-400 hover:text-white disabled:opacity-30 cursor-pointer"
+                              title="Move Down"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCustomField(idx)}
+                              className="p-1 text-red-400 hover:text-red-300 cursor-pointer ml-1"
+                              title="Remove Field"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-0.5">
+                              Field Label *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={field.label}
+                              onChange={(e) => {
+                                const newLabel = e.target.value;
+                                const autoKey = newLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30);
+                                handleUpdateCustomField(idx, {
+                                  label: newLabel,
+                                  id: field.id.startsWith("field_") ? autoKey || field.id : field.id,
+                                });
+                              }}
+                              placeholder="e.g. Squad OVR or Preferred Position"
+                              className="w-full bg-[#12121a] text-white px-2.5 py-1.5 rounded border border-[#2c2c3d] text-xs focus:outline-none focus:border-[#ff5500]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-0.5">
+                              Field Type
+                            </label>
+                            <select
+                              value={field.field_type}
+                              onChange={(e) =>
+                                handleUpdateCustomField(idx, {
+                                  field_type: e.target.value as any,
+                                })
+                              }
+                              className="w-full bg-[#12121a] text-white px-2 py-1.5 rounded border border-[#2c2c3d] text-xs focus:outline-none focus:border-[#ff5500]"
+                            >
+                              <option value="text">Text (Short String)</option>
+                              <option value="number">Number (e.g. 91, 3150)</option>
+                              <option value="select">Select Dropdown (Choice)</option>
+                              <option value="textarea">Textarea (Paragraph)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {field.field_type === "select" && (
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-0.5">
+                              Dropdown Choices (Comma Separated) *
+                            </label>
+                            <input
+                              type="text"
+                              value={(field.options || []).join(", ")}
+                              onChange={(e) =>
+                                handleUpdateCustomField(idx, {
+                                  options: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                                })
+                              }
+                              placeholder="e.g. CF, SS, LWF, RWF, AMF, CB, GK"
+                              className="w-full bg-[#12121a] text-white px-2.5 py-1.5 rounded border border-[#2c2c3d] text-xs focus:outline-none focus:border-[#ff5500]"
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-neutral-400 mb-0.5">
+                              Placeholder / Hint
+                            </label>
+                            <input
+                              type="text"
+                              value={field.placeholder || ""}
+                              onChange={(e) =>
+                                handleUpdateCustomField(idx, { placeholder: e.target.value })
+                              }
+                              placeholder="e.g. Enter collective rating"
+                              className="w-full bg-[#12121a] text-white px-2.5 py-1 rounded border border-[#2c2c3d] text-[11px] focus:outline-none focus:border-[#ff5500]"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-3 pt-4">
+                            <label className="flex items-center gap-1.5 text-xs text-neutral-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={field.required ?? false}
+                                onChange={(e) =>
+                                  handleUpdateCustomField(idx, { required: e.target.checked })
+                                }
+                                className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
+                              />
+                              <span>Required</span>
+                            </label>
+
+                            <label
+                              className="flex items-center gap-1.5 text-xs text-amber-300 cursor-pointer"
+                              title="Display this stat prominently on Live Auction player card"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={field.show_on_auction_card ?? false}
+                                onChange={(e) =>
+                                  handleUpdateCustomField(idx, {
+                                    show_on_auction_card: e.target.checked,
+                                  })
+                                }
+                                className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                              />
+                              <span>Auction Card</span>
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Form Live Preview Accordion */}
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFormPreview(!showFormPreview)}
+                  className="w-full py-2 px-3 rounded-lg bg-[#14141d] hover:bg-[#1a1a26] border border-[#29293a] text-neutral-300 text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-1.5">
+                    {showFormPreview ? <EyeOff className="w-3.5 h-3.5 text-cyan-400" /> : <Eye className="w-3.5 h-3.5 text-cyan-400" />}
+                    <span>Preview Entrant Registration Form</span>
+                  </span>
+                  <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-mono">
+                    {showFormPreview ? "Hide Preview" : "Show Preview"}
+                  </span>
+                </button>
+
+                {showFormPreview && (
+                  <div className="mt-2 p-3.5 rounded-xl border border-cyan-500/30 bg-cyan-950/20 space-y-3 animate-fade-in text-xs">
+                    <div className="flex items-center justify-between border-b border-cyan-500/20 pb-2">
+                      <span className="font-bold text-cyan-300 font-display">
+                        ENTRANT FORM PREVIEW: {tourneyTitle || "Untitled Tournament"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">
+                        {tourneyMatchFormat.toUpperCase()}
+                      </span>
+                    </div>
+
+                    {tourneyMatchFormat === "auction" && (
+                      <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-center gap-2">
+                        <Gavel className="w-4 h-4 flex-shrink-0" />
+                        <span>
+                          {tourneyAuctionBannerNote || "Register your player persona for the Live Draft! Franchise executives will bid real-time purse allocations."}
+                        </span>
+                      </div>
+                    )}
+
+                    {tourneyMatchFormat === "coop" && (
+                      <div className="p-2.5 rounded bg-indigo-500/10 border border-indigo-500/30 space-y-2">
+                        <div className="font-bold text-indigo-300">
+                          Team Squad ({tourneyTeamSize} Players Required)
+                        </div>
+                        {tourneyRequireTeamName && (
+                          <div className="text-neutral-300">
+                            <span className="text-neutral-500 block text-[10px]">Team Name *</span>
+                            <div className="p-1.5 bg-[#12121a] rounded border border-indigo-500/20 text-neutral-400">
+                              e.g. Phoenix Titans
+                            </div>
+                          </div>
+                        )}
+                        <div className="text-[10px] text-indigo-300 font-semibold">
+                          Includes {tourneyTeamSize - 1} Co-op Partner Slots (Gamer Tag, In-Game Name, Contact).
+                        </div>
+                      </div>
+                    )}
+
+                    {tourneyCustomFields.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="font-semibold text-neutral-300 text-[11px]">
+                          Custom Questions / Stats:
+                        </span>
+                        {tourneyCustomFields.map((f, i) => (
+                          <div key={i} className="p-2 bg-[#101018] rounded border border-[#2b2b3a]">
+                            <div className="text-white font-semibold flex items-center justify-between">
+                              <span>{f.label} {f.required && <span className="text-[#ff5500]">*</span>}</span>
+                              {f.show_on_auction_card && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                                  Card Chip
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-neutral-500">
+                              Type: {f.field_type} {f.field_type === "select" ? `(${f.options?.join(", ")})` : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Submit */}
               <button
                 type="submit"
@@ -1152,7 +1789,7 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full py-3 rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:from-[#ff6611] text-white font-display font-semibold text-xs tracking-wider uppercase transition-all shadow-lg shadow-orange-950/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {actionLoading ? <RotateCw className="w-4 h-4 animate-spin" /> : <Flame className="w-4 h-4" />}
-                <span>Launch Tournament</span>
+                <span>{editingTourneyId ? "Save Tournament Changes" : "Launch Tournament"}</span>
               </button>
             </form>
           </div>
@@ -1202,10 +1839,19 @@ export const AdminDashboard: React.FC = () => {
                             Active
                           </span>
                         )}
-                        {t.is_auction && (
+                        {(t.match_format === "auction" || t.is_auction) ? (
                           <span className="rounded px-2 py-0.5 text-[10px] font-bold text-amber-400 bg-amber-500/15 border border-amber-500/30 font-display flex items-center gap-1">
                             <Gavel className="w-3 h-3" />
                             AUCTION
+                          </span>
+                        ) : t.match_format === "coop" ? (
+                          <span className="rounded px-2 py-0.5 text-[10px] font-bold text-indigo-400 bg-indigo-500/15 border border-indigo-500/30 font-display flex items-center gap-1">
+                            <Users className="w-3 h-3" />
+                            {`${t.team_size || 2}v${t.team_size || 2} CO-OP`}
+                          </span>
+                        ) : (
+                          <span className="rounded px-2 py-0.5 text-[10px] font-bold text-cyan-400 bg-cyan-500/15 border border-cyan-500/30 font-display">
+                            1v1 SOLO
                           </span>
                         )}
                       </div>
@@ -1273,6 +1919,18 @@ export const AdminDashboard: React.FC = () => {
                             </button>
                           </>
                         )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEditTournament(t);
+                          }}
+                          className="text-amber-300 hover:text-amber-200 font-semibold text-xs flex items-center gap-1 cursor-pointer"
+                          title="Edit Tournament Format & Questions"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2008,7 +2666,7 @@ export const AdminDashboard: React.FC = () => {
                             {idx + 1}
                           </td>
 
-                          {/* Real Name */}
+                          {/* Real Name & Team & Custom Responses */}
                           <td className="px-4 py-3">
                             <div className="font-semibold text-white">
                               {r.player_name || r.display_player_name || "Anonymous Player"}
@@ -2016,6 +2674,32 @@ export const AdminDashboard: React.FC = () => {
                             {r.user?.username && (
                               <div className="text-[11px] text-neutral-500">
                                 @{r.user.username}
+                              </div>
+                            )}
+                            {r.team_name && (
+                              <div className="mt-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold text-[10px] font-display">
+                                  <Users className="w-3 h-3" />
+                                  Team: {r.team_name}
+                                </span>
+                              </div>
+                            )}
+                            {Array.isArray(r.teammates) && r.teammates.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {r.teammates.map((tm: any, tIdx: number) => (
+                                  <span key={tIdx} className="px-1.5 py-0.5 rounded bg-[#1e1e2c] border border-[#2e2e42] text-[10px] text-neutral-300">
+                                    P{tIdx + 2}: {tm.player_name || tm.name || "Partner"} ({tm.game_name || tm.game_id || "IGN"})
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {r.custom_responses && Object.keys(r.custom_responses).length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {Object.entries(r.custom_responses).map(([k, v]) => (
+                                  <span key={k} className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-300 font-mono">
+                                    {k}: {String(v)}
+                                  </span>
+                                ))}
                               </div>
                             )}
                           </td>

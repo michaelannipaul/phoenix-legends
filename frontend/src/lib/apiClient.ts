@@ -248,6 +248,20 @@ export const tournamentApi = {
   },
 
   /**
+   * Update tournament configuration (Admin only).
+   */
+  async update(
+    tournamentId: number,
+    payload: Partial<TournamentCreatePayload>
+  ): Promise<Tournament> {
+    const response = await apiClient.patch<Tournament>(
+      `/tournaments/${tournamentId}`,
+      payload
+    );
+    return response.data;
+  },
+
+  /**
    * Register the authenticated user for an upcoming tournament.
    * Requires competitor details: name, game_id, game_name, and availability confirmation.
    */

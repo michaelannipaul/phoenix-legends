@@ -22,6 +22,9 @@ class RegistrationCreate(BaseModel):
     game_name: str = Field(..., min_length=2, max_length=100, description="In-Game Name (IGN) / Team Handle", examples=["PhoenixBlade"])
     ovr_rating: Optional[int] = Field(None, description="Player in-game Overall Rating", examples=[85])
     whatsapp_number: Optional[str] = Field(None, max_length=30, description="Contact/WhatsApp number for tournament room dispatch", examples=["+1234567890"])
+    team_name: Optional[str] = Field(None, max_length=100, description="Team or Club Name for Co-op / Squad tournaments")
+    teammates: Optional[list] = Field(default_factory=list, description="Array of partner/teammate entries for Co-op tournaments")
+    custom_responses: Optional[dict] = Field(default_factory=dict, description="Answers to custom registration questions")
     is_available_to_play: bool = Field(..., description="Checkbox confirming availability to play the tournament")
 
 
@@ -41,6 +44,9 @@ class RegistrationResponse(BaseModel):
     contact_number: Optional[str] = None
     is_confirmed: Optional[bool] = True
     is_deleted: bool = False
+    team_name: Optional[str] = None
+    teammates: Optional[list] = None
+    custom_responses: Optional[dict] = None
     razorpay_order_id: Optional[str] = None
     razorpay_payment_id: Optional[str] = None
 

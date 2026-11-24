@@ -17,7 +17,7 @@ Statuses:
 
 import enum
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, JSON
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.db.session import Base
@@ -90,6 +90,24 @@ class Tournament(Base):
         default=False,
         nullable=False,
         doc="Whether this tournament utilizes real-time IPL-style auction player drafting",
+    )
+    match_format = Column(
+        String(50),
+        default="individual",
+        nullable=False,
+        doc="Tournament match mode: 'individual' (1v1), 'coop' (2v2/3v3 team), or 'auction' (draft pool)",
+    )
+    team_size = Column(
+        Integer,
+        default=1,
+        nullable=False,
+        doc="Number of players per team (1 for individual or solo auction pool, 2 for 2v2, 3 for 3v3, etc.)",
+    )
+    registration_config = Column(
+        JSON,
+        default=dict,
+        nullable=False,
+        doc="Custom registration fields, co-op teammate requirements, and auction draft configuration",
     )
     default_purse = Column(
         Float,

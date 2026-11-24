@@ -160,6 +160,9 @@ class AuctionPlayerResponse(BaseModel):
     sold_to_franchise_code: Optional[str] = None
     sold_price: Optional[float] = None
     auction_status: AuctionStatus = AuctionStatus.PENDING
+    team_name: Optional[str] = None
+    teammates: Optional[list] = None
+    custom_responses: Optional[dict] = None
 
     model_config = ConfigDict(from_attributes=True)
 

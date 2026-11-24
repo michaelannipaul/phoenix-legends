@@ -210,6 +210,20 @@ export default function PlayerCard({
               Game ID: {gameId}
             </span>
           </div>
+
+          {/* 3. Custom Attributes / Stats Chips */}
+          {player.custom_responses && Object.keys(player.custom_responses).length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-xs">
+              {Object.entries(player.custom_responses).map(([k, v]) => (
+                <span
+                  key={k}
+                  className="rounded-full bg-black/60 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 border border-amber-400/30 tracking-tight shadow-sm"
+                >
+                  {k.replace(/_/g, " ").toUpperCase()}: {String(v)}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* CARD BOTTOM: BASE PRICE & CURRENT BID */}
