@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.main import app
 from app.db.session import get_db, SessionLocal, Base, engine
+from app.core.config import settings
 
 
 def get_test_db():
@@ -252,15 +253,22 @@ def test_auction_websocket_flow(client):
     admin_email = f"ws_admin_{unique_suffix}@phoenix.com"
     builder_email = f"ws_builder_{unique_suffix}@phoenix.com"
 
-    admin_user = User(
-        name="Host Admin",
-        username=f"host_ws_{unique_suffix}",
-        email=admin_email,
-        game_id=f"HostAdminWS#{unique_suffix}",
-        hashed_password=hash_password("SecretPass123!"),
-        role=UserRole.ADMIN,
-        is_verified=True,
-    )
+    boss_email = settings.BOSS_ADMIN_EMAIL
+    admin_user = db.query(User).filter(User.email == boss_email).first()
+    if not admin_user:
+        admin_user = User(
+            name="Host Admin",
+            username=f"host_ws_{unique_suffix}",
+            email=boss_email,
+            game_id=f"HostAdminWS#{unique_suffix}",
+            hashed_password=hash_password("SecretPass123!"),
+            role=UserRole.ADMIN,
+            is_verified=True,
+        )
+        db.add(admin_user)
+        db.commit()
+        db.refresh(admin_user)
+
     builder_user = User(
         name="Franchise Builder",
         username=f"builder_ws_{unique_suffix}",
@@ -270,9 +278,8 @@ def test_auction_websocket_flow(client):
         role=UserRole.EXECUTIVE,
         is_verified=True,
     )
-    db.add_all([admin_user, builder_user])
+    db.add(builder_user)
     db.commit()
-    db.refresh(admin_user)
     db.refresh(builder_user)
 
     tourney = Tournament(

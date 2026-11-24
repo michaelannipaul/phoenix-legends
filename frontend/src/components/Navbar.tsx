@@ -47,18 +47,25 @@ export const Navbar: React.FC = () => {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Check backend server health
+  // Check backend server health with adaptive retry (5s on standby, 15s when live)
   useEffect(() => {
     let isSubscribed = true;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
     const checkServer = async () => {
       const isHealthy = await healthApi.check();
-      if (isSubscribed) setBackendOnline(isHealthy);
+      if (!isSubscribed) return;
+      setBackendOnline(isHealthy);
+      // Fast polling (5s) while on STANDBY or spinning up; 15s once live
+      const nextInterval = isHealthy ? 15000 : 5000;
+      timerId = setTimeout(checkServer, nextInterval);
     };
+
     checkServer();
-    const interval = setInterval(checkServer, 15000);
+
     return () => {
       isSubscribed = false;
-      clearInterval(interval);
+      if (timerId) clearTimeout(timerId);
     };
   }, []);
 

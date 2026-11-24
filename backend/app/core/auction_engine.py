@@ -328,9 +328,14 @@ class AuctionConnectionManager:
         for socket in list(room.connections):
             try:
                 await socket.send_json(payload)
-            except Exception as e:
-                logger.warning(f"Error broadcasting to socket: {e}")
+            except Exception:
                 dead_sockets.append(socket)
+                room.connections.discard(socket)
+                room.client_meta.pop(socket, None)
+                try:
+                    await socket.close()
+                except Exception:
+                    pass
 
         for dead in dead_sockets:
             room.connections.discard(dead)

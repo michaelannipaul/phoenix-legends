@@ -86,6 +86,15 @@ class ConnectionManager:
                 await connection.send_json(payload)
             except Exception:
                 dead_connections.append(connection)
+                self.all_connections.discard(connection)
+                for uid, sockets in list(self.user_connections.items()):
+                    sockets.discard(connection)
+                    if not sockets:
+                        del self.user_connections[uid]
+                try:
+                    await connection.close()
+                except Exception:
+                    pass
 
         for dead_conn in dead_connections:
             self.all_connections.discard(dead_conn)
@@ -105,9 +114,17 @@ class ConnectionManager:
         for connection in list(self.all_connections):
             try:
                 await connection.send_json(message)
-            except Exception as e:
-                logger.warning(f"Failed to send to client: {e}")
+            except Exception:
                 dead_connections.append(connection)
+                self.all_connections.discard(connection)
+                for uid, sockets in list(self.user_connections.items()):
+                    sockets.discard(connection)
+                    if not sockets:
+                        del self.user_connections[uid]
+                try:
+                    await connection.close()
+                except Exception:
+                    pass
 
         # Cleanup dead sockets
         for dead_conn in dead_connections:
@@ -150,7 +167,8 @@ def resolve_user_profile(user_id_str: str, token: Optional[str] = None) -> Dict[
             if payload:
                 token_uid = payload.get("sub") or payload.get("id")
                 if token_uid and int(token_uid) == claimed_id:
-                    with SessionLocal() as db:
+                    db = SessionLocal()
+                    try:
                         user = db.query(User).filter(User.id == claimed_id).first()
                         if user and user.is_active:
                             name = user.name or user.username or user.email.split("@")[0]
@@ -160,6 +178,16 @@ def resolve_user_profile(user_id_str: str, token: Optional[str] = None) -> Dict[
                                 "role": role,
                                 "game_id": user.game_id or "Competitor",
                             }
+                    except Exception:
+                        try:
+                            db.rollback()
+                        except Exception:
+                            pass
+                    finally:
+                        try:
+                            db.close()
+                        except Exception:
+                            pass
     except ValueError:
         if user_id_str.startswith("guest") or user_id_str.startswith("spectator"):
             return {
@@ -205,7 +233,8 @@ async def chat_websocket_endpoint(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token claims")
         return
 
-    with SessionLocal() as db:
+    db = SessionLocal()
+    try:
         user = db.query(User).filter(User.id == int(token_uid)).first()
         if not user or not user.is_active:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="User account is inactive or not found")
@@ -214,6 +243,17 @@ async def chat_websocket_endpoint(
         verified_name = user.name or user.username or user.email.split("@")[0]
         verified_role = user.role.value if hasattr(user.role, "value") else str(user.role)
         verified_game_id = user.game_id or "Competitor"
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
 
     profile = {
         "username": verified_name,

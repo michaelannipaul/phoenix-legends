@@ -953,14 +953,14 @@ export const supportApi = {
 };
 
 export const healthApi = {
-
   /**
-   * Check connection to backend API.
+   * Check connection to backend API with dynamic URL resolution and resilient timeout.
    */
   async check(): Promise<boolean> {
     try {
-      const response = await axios.get("https://phoenix-legends.onrender.com/health", {
-        timeout: 3000,
+      const baseUrl = API_BASE_URL.replace(/\/api\/?$/, "");
+      const response = await axios.get(`${baseUrl}/health`, {
+        timeout: 8000,
       });
       return response.status === 200;
     } catch {
@@ -972,7 +972,7 @@ export const healthApi = {
 export default apiClient;
 
 export const deletePlatformUser = async (targetEmail: string) => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/delete-user/${targetEmail}`, {
+  const response = await fetch(`${API_BASE_URL}/admin/delete-user/${targetEmail}`, {
     method: 'DELETE',
     headers: {
       'Content-Type': 'application/json',

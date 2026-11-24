@@ -28,6 +28,8 @@ else:
         "pool_size": 10,
         "max_overflow": 20,
         "pool_pre_ping": True,  # Verifies connection liveness before checkout
+        "pool_recycle": 300,
+        "pool_timeout": 15,
     })
 
 # Create the global SQLAlchemy Engine instance
@@ -60,8 +62,14 @@ def get_db() -> Generator:
     db = SessionLocal()
     try:
         yield db
-    except Exception:
-        db.rollback()
+    except BaseException:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         raise
     finally:
-        db.close()
+        try:
+            db.close()
+        except Exception:
+            pass

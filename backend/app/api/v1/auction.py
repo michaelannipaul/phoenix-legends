@@ -10,7 +10,8 @@ Supports:
 
 from datetime import datetime, timezone, timedelta
 import asyncio
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Generator
+from contextlib import contextmanager
 import logging
 
 from fastapi import (
@@ -69,6 +70,29 @@ def get_db_session() -> Session:
         override = app.dependency_overrides[get_db]
         return next(override())
     return SessionLocal()
+
+
+@contextmanager
+def short_lived_db() -> Generator[Session, None, None]:
+    """
+    Provides a safe, short-lived transactional database session for WebSocket routines and tasks.
+    Guarantees rollback on ANY unhandled error and reliably closes the connection in finally,
+    preventing PostgreSQL connections from being left in InFailedSqlTransaction state.
+    """
+    db = get_db_session()
+    try:
+        yield db
+    except BaseException:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------
@@ -1112,8 +1136,7 @@ async def mark_unsold_endpoint(
 # Auto-Resolution & Execution Helpers
 # --------------------------------------------------------------------------
 async def execute_start_player(tournament_id: int, registration_id: int) -> dict:
-    db = get_db_session()
-    try:
+    with short_lived_db() as db:
         reg = (
             db.query(Registration)
             .filter(
@@ -1166,8 +1189,6 @@ async def execute_start_player(tournament_id: int, registration_id: int) -> dict
             },
         )
         return {"success": True, "player": room.current_player}
-    finally:
-        db.close()
 
 
 async def execute_strike_gavel(tournament_id: int, count: int = 1) -> dict:
@@ -1255,8 +1276,7 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
         winning_franchise_id = room.highest_bidder_franchise["id"]
         winning_price = room.current_bid
 
-        db = get_db_session()
-        try:
+        with short_lived_db() as db:
             franchise = (
                 db.query(AuctionFranchise)
                 .filter(AuctionFranchise.id == winning_franchise_id)
@@ -1351,8 +1371,6 @@ async def execute_mark_sold(tournament_id: int, auto_reason: Optional[str] = Non
                     },
                 )
                 return True
-        finally:
-            db.close()
     return False
 
 
@@ -1363,8 +1381,7 @@ async def execute_mark_unsold(tournament_id: int, auto_reason: Optional[str] = N
         if not room.current_player:
             return False
 
-        db = get_db_session()
-        try:
+        with short_lived_db() as db:
             reg = (
                 db.query(Registration)
                 .filter(Registration.id == room.current_player["id"])
@@ -1396,8 +1413,7 @@ async def execute_mark_unsold(tournament_id: int, auto_reason: Optional[str] = N
                 },
             )
             return True
-        finally:
-            db.close()
+    return False
     return False
 
 
@@ -1438,8 +1454,7 @@ async def auction_websocket_endpoint(
         payload = decode_access_token(clean_token)
         if payload and "sub" in payload:
             user_id = payload["sub"]
-            db = get_db_session()
-            try:
+            with short_lived_db() as db:
                 user = db.query(User).filter(User.id == int(user_id)).first()
                 if user:
                     user_info["user_id"] = user.id
@@ -1475,11 +1490,8 @@ async def auction_websocket_endpoint(
                         user_info["franchise_code"] = franchise.team_short_code
                     else:
                         user_info["role"] = "SPECTATOR"
-            finally:
-                db.close()
 
-    db = get_db_session()
-    try:
+    with short_lived_db() as db:
         all_franchises = get_auction_franchises(tournament_id, db)
         franchises_dump = [
             f.model_dump() if hasattr(f, "model_dump") else f.dict()
@@ -1496,8 +1508,6 @@ async def auction_websocket_endpoint(
             room.auto_timer_enabled = getattr(tourney, "auto_timer_enabled", True)
             room.no_bid_unsold_seconds = getattr(tourney, "no_bid_unsold_seconds", 30) or 30
             room.bid_gap_seconds = getattr(tourney, "bid_gap_seconds", 60) or 60
-    finally:
-        db.close()
 
     await auction_manager.connect(
         websocket,
@@ -1543,13 +1553,10 @@ async def auction_websocket_endpoint(
 
                 if not franchise_id and user_info.get("is_boss"):
                     # Fallback to the first franchise of the tournament for boss host participation
-                    fallback_db = get_db_session()
-                    try:
+                    with short_lived_db() as fallback_db:
                         f_first = fallback_db.query(AuctionFranchise).filter(AuctionFranchise.tournament_id == tournament_id).first()
                         if f_first:
                             franchise_id = f_first.id
-                    finally:
-                        fallback_db.close()
 
                 if not franchise_id:
                     await websocket.send_json({
@@ -1585,8 +1592,7 @@ async def auction_websocket_endpoint(
                         })
                         continue
 
-                    db = get_db_session()
-                    try:
+                    with short_lived_db() as db:
                         franchise = (
                             db.query(AuctionFranchise)
                             .filter(AuctionFranchise.id == franchise_id)
@@ -1692,8 +1698,6 @@ async def auction_websocket_endpoint(
                                 "server_time": datetime.now(timezone.utc).isoformat(),
                             },
                         )
-                    finally:
-                        db.close()
 
             # -------------------------------------------------------------
             # ACTION: START_PLAYER (Boss Admin strictly)

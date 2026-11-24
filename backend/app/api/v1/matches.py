@@ -189,8 +189,19 @@ Winner: {p1_name if s1 > s2 else p2_name if s2 > s1 else 'Honors even in a gripp
 
 def generate_ai_match_recap_task(match_id: int):
     """Background task runner for AI match recap generation."""
-    with SessionLocal() as db:
+    db = SessionLocal()
+    try:
         generate_ai_match_recap(match_id, db)
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
 
 
 

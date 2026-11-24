@@ -152,10 +152,9 @@ def run_safe_startup_migrations(engine):
             for col_name, col_sql in columns:
                 if col_name.lower() not in existing_cols:
                     try:
-                        with engine.connect() as conn:
+                        with engine.begin() as conn:
                             alter_stmt = f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_sql}"
                             conn.execute(text(alter_stmt))
-                            conn.commit()
                             existing_cols.add(col_name.lower())
                             logger.info(f"Database migration: Successfully added column {col_name} to table {table_name}")
                     except Exception as col_err:
@@ -180,7 +179,8 @@ async def lifespan(app: FastAPI):
         # Seed baseline platform community statistics if empty
         from app.models.settings import PlatformSettings
         from app.db.session import SessionLocal
-        with SessionLocal() as db:
+        db = SessionLocal()
+        try:
             if not db.query(PlatformSettings).first():
                 db.add(PlatformSettings(
                     id=1,
@@ -189,6 +189,10 @@ async def lifespan(app: FastAPI):
                     tournaments_hosted=180,
                 ))
                 db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
     except Exception as exc:
         import logging
         logging.getLogger("uvicorn").warning(f"Database schema initialization notice: {exc}")
@@ -873,10 +877,11 @@ async def root_auction_ws_alias(
     await auction_websocket_endpoint(websocket, tournament_id, token=token, username=username)
 
 
-@app.get("/", tags=["Root"])
+@app.api_route("/", methods=["GET", "HEAD"], tags=["Root"])
 def root_status():
     """
-    Root status check endpoint.
+    Root status check endpoint supporting both GET and HEAD requests.
+    Returns lightweight 200 OK immediately without holding any database locks.
     """
     return {
         "status": "online",
@@ -887,10 +892,12 @@ def root_status():
     }
 
 
-@app.get("/health", tags=["Health"])
+@app.api_route("/health", methods=["GET", "HEAD"], tags=["Health"])
+@app.api_route("/api/health", methods=["GET", "HEAD"], tags=["Health"])
 def health_check():
     """
-    Health check probe for container orchestrators or monitoring agents.
+    Health check probe for container orchestrators, UptimeRobot, or monitoring agents.
+    Supports both GET and HEAD methods returning 200 OK without holding a DB lock.
     """
     return {"status": "healthy"}
 
