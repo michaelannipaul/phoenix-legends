@@ -229,13 +229,22 @@ export default function LiveAuctionPage() {
   const serverClockOffsetRef = useRef<number>(0);
   const lastTickAudioSecondRef = useRef<number>(-1);
 
+  const accessToken = useMemo(() => token || "", [token]);
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
   const socketRef = useRef<WebSocket | null>(null);
+  const isConnectingRef = useRef<boolean>(false);
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const pingTimeoutCheckRef = useRef<NodeJS.Timeout | null>(null);
+  const pongTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttemptRef = useRef<number>(0);
   const lastMessageReceivedAtRef = useRef<number>(Date.now());
   const isMountedRef = useRef<boolean>(true);
+  const hiddenAtRef = useRef<number>(0);
 
   // Derived user roles & Captain detection with live DB privilege verification
   const isBoss = user?.email === "aniruddhap626@gmail.com" || Boolean((user as any)?.is_boss);
@@ -383,6 +392,10 @@ export default function LiveAuctionPage() {
     switch (msg.type) {
       case "PONG":
       case "pong": {
+        if (pongTimeoutRef.current) {
+          clearTimeout(pongTimeoutRef.current);
+          pongTimeoutRef.current = null;
+        }
         setConnectionStatus("connected");
         break;
       }
@@ -657,13 +670,32 @@ export default function LiveAuctionPage() {
     }
   }, [loadInitialData]);
 
-  // Connect to Auction WebSocket with resilient backoff & zombie detection
+  // Keep a stable ref to handleWsMessage so WebSocket listeners don't recreate on message changes
+  const handleWsMessageRef = useRef(handleWsMessage);
+  useEffect(() => {
+    handleWsMessageRef.current = handleWsMessage;
+  }, [handleWsMessage]);
+
+  // Connect to Auction WebSocket with resilient backoff & stable refs
   const connectWebSocket = useCallback(() => {
     if (isNaN(tournamentId)) return;
+
+    // Guard against duplicate sockets or connections in progress
+    if (
+      socketRef.current &&
+      (socketRef.current.readyState === WebSocket.OPEN ||
+        socketRef.current.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    if (isConnectingRef.current) return;
+    isConnectingRef.current = true;
+
     if (socketRef.current) {
       try {
-        socketRef.current.close();
+        socketRef.current.close(1000, "Resetting connection");
       } catch {}
+      socketRef.current = null;
     }
 
     setConnectionStatus("connecting");
@@ -680,9 +712,10 @@ export default function LiveAuctionPage() {
       wsUrl = `${wsProtocol}//phoenix-legends.onrender.com/api/ws/auction/${tournamentId}`;
     }
 
-    const usernameParam = user?.username || user?.name || user?.game_id || "";
+    const currentUser = userRef.current;
+    const usernameParam = currentUser?.username || currentUser?.name || currentUser?.game_id || "";
     const queryParts: string[] = [];
-    if (token) queryParts.push(`token=${encodeURIComponent(token)}`);
+    if (accessToken) queryParts.push(`token=${encodeURIComponent(accessToken)}`);
     if (usernameParam) queryParts.push(`username=${encodeURIComponent(usernameParam)}`);
     const queryStr = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
     wsUrl = `${wsUrl}${queryStr}`;
@@ -692,6 +725,7 @@ export default function LiveAuctionPage() {
       socketRef.current = ws;
 
       ws.onopen = () => {
+        isConnectingRef.current = false;
         if (!isMountedRef.current) return;
         setConnectionStatus("connected");
         reconnectAttemptRef.current = 0;
@@ -699,50 +733,84 @@ export default function LiveAuctionPage() {
 
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
         if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+        if (pongTimeoutRef.current) clearTimeout(pongTimeoutRef.current);
 
-        // Keep-alive heartbeat every 15s
+        // Heartbeat every 25s
         pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ping", action: "PING" }));
-          }
-        }, 15000);
+            try {
+              ws.send(JSON.stringify({ type: "ping", action: "PING" }));
+            } catch {}
 
-        // Zombie socket detection: check every 4s, force close if >23s without message
+            // Expect a pong or any server activity within 12s, otherwise reconnect if prolonged silence (>40s)
+            if (pongTimeoutRef.current) clearTimeout(pongTimeoutRef.current);
+            pongTimeoutRef.current = setTimeout(() => {
+              if (ws.readyState === WebSocket.OPEN) {
+                const gap = Date.now() - lastMessageReceivedAtRef.current;
+                if (gap > 40000) {
+                  console.warn(
+                    `[LiveAuction] Unanswered ping and prolonged silence (${Math.round(
+                      gap / 1000
+                    )}s). Reconnecting.`
+                  );
+                  try {
+                    ws.close(4001, "Heartbeat timeout");
+                  } catch {}
+                }
+              }
+            }, 12000);
+          }
+        }, 25000);
+
+        // Zombie socket detection: check every 10s, force close only if >45s without any server message
         pingTimeoutCheckRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             const gap = Date.now() - lastMessageReceivedAtRef.current;
-            if (gap > 23000) {
-              console.warn("[LiveAuction] Zombie socket detected (>23s silence). Force-closing to reconnect.");
-              ws.close();
+            if (gap > 45000) {
+              console.warn(
+                `[LiveAuction] Zombie socket detected (${Math.round(gap / 1000)}s silence). Force-closing.`
+              );
+              try {
+                ws.close(4002, "Zombie timeout");
+              } catch {}
             }
           }
-        }, 4000);
+        }, 10000);
       };
 
       ws.onmessage = (event) => {
+        lastMessageReceivedAtRef.current = Date.now();
+        if (pongTimeoutRef.current) {
+          clearTimeout(pongTimeoutRef.current);
+          pongTimeoutRef.current = null;
+        }
         if (!isMountedRef.current) return;
         try {
           const msg = JSON.parse(event.data);
-          handleWsMessage(msg);
+          handleWsMessageRef.current?.(msg);
         } catch (e) {
           console.error("[LiveAuction] Error parsing WS message:", e);
         }
       };
 
-      ws.onerror = (err) => {
-        console.warn("[LiveAuction] WS error:", err);
+      ws.onerror = () => {
+        console.warn("[LiveAuction] WS error event observed.");
       };
 
-      ws.onclose = () => {
-        if (!isMountedRef.current) return;
-        setConnectionStatus("connecting");
+      ws.onclose = (event) => {
+        isConnectingRef.current = false;
+        console.log(
+          `[LiveAuction] WebSocket closed (code: ${event.code}, reason: "${event.reason || "none"}")`
+        );
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
         if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+        if (pongTimeoutRef.current) clearTimeout(pongTimeoutRef.current);
+        if (!isMountedRef.current) return;
 
-        // Capped exponential backoff: 1s, 2s, 4s, 8s, max 10s with unlimited retries
+        setConnectionStatus("connecting");
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
         const attempt = reconnectAttemptRef.current;
-        const delayMs = Math.min(1000 * Math.pow(2, attempt), 10000);
+        const delayMs = Math.min(1000 * Math.pow(1.5, attempt), 10000);
         reconnectAttemptRef.current += 1;
         reconnectTimeoutRef.current = setTimeout(() => {
           if (isMountedRef.current) {
@@ -751,12 +819,13 @@ export default function LiveAuctionPage() {
         }, delayMs);
       };
     } catch (e) {
+      isConnectingRef.current = false;
       console.error("[LiveAuction] Failed to instantiate WS:", e);
       if (isMountedRef.current) {
         setConnectionStatus("connecting");
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
         const attempt = reconnectAttemptRef.current;
-        const delayMs = Math.min(1000 * Math.pow(2, attempt), 10000);
+        const delayMs = Math.min(1000 * Math.pow(1.5, attempt), 10000);
         reconnectAttemptRef.current += 1;
         reconnectTimeoutRef.current = setTimeout(() => {
           if (isMountedRef.current) {
@@ -765,9 +834,9 @@ export default function LiveAuctionPage() {
         }, delayMs);
       }
     }
-  }, [tournamentId, token, user, handleWsMessage]);
+  }, [tournamentId, accessToken]);
 
-  // Initial WebSocket lifecycle
+  // Initial WebSocket lifecycle - strictly keyed on primitive tournamentId and accessToken
   useEffect(() => {
     isMountedRef.current = true;
     connectWebSocket();
@@ -777,68 +846,87 @@ export default function LiveAuctionPage() {
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
       if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
       if (pingTimeoutCheckRef.current) clearInterval(pingTimeoutCheckRef.current);
+      if (pongTimeoutRef.current) clearTimeout(pongTimeoutRef.current);
       if (socketRef.current) {
-        socketRef.current.close();
+        try {
+          socketRef.current.close(1000, "Component unmounted");
+        } catch {}
+        socketRef.current = null;
       }
     };
-  }, [connectWebSocket]);
+  }, [tournamentId, accessToken, connectWebSocket]);
 
-  // Instant mobile resume & tab-focus recovery listener
+  // Tab-visibility and network reconnection listener
   useEffect(() => {
-    const handleMobileResume = async () => {
-      if (document.hidden) return;
-      reconnectAttemptRef.current = 0;
-
-      // 1. Immediate REST sync over non-admin accessible endpoint
-      try {
-        const stateData = await auctionApi.getAuctionState(tournamentId);
-        if (stateData) {
-          setRoomState((prev) => ({
-            ...prev,
-            ...stateData,
-            franchises: (stateData.franchises && stateData.franchises.length > 0)
-              ? stateData.franchises
-              : prev?.franchises || [],
-            sold_players: stateData.sold_players || prev?.sold_players || [],
-          }));
-          setConnectionStatus("connected");
-        }
-      } catch (err) {
-        console.warn("[LiveAuction] REST sync on resume failed:", err);
+    const onVisibilityChange = async () => {
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+        return;
       }
 
-      // 2. Reconnect WebSocket if not open
-      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+      const hiddenDuration = hiddenAtRef.current > 0 ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = 0;
+
+      // Check if socket is disconnected or silent for >35s
+      const isSocketDead =
+        !socketRef.current ||
+        socketRef.current.readyState !== WebSocket.OPEN ||
+        Date.now() - lastMessageReceivedAtRef.current > 35000;
+
+      // If hidden for >10s or socket appears dead, refresh REST state
+      if (hiddenDuration > 10000 || isSocketDead) {
+        try {
+          const stateData = await auctionApi.getAuctionState(tournamentId);
+          if (stateData) {
+            setRoomState((prev) => ({
+              ...prev,
+              ...stateData,
+              franchises:
+                stateData.franchises && stateData.franchises.length > 0
+                  ? stateData.franchises
+                  : prev?.franchises || [],
+              sold_players: stateData.sold_players || prev?.sold_players || [],
+            }));
+          }
+        } catch (err) {
+          console.warn("[LiveAuction] REST sync on resume failed:", err);
+        }
+      }
+
+      // Only reconnect if socket is actually closed / not open
+      if (isSocketDead) {
+        reconnectAttemptRef.current = 0;
         connectWebSocket();
       }
     };
 
-    const onVisibilityChange = () => {
-      if (!document.hidden) {
-        handleMobileResume();
+    const onOnline = () => {
+      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+        reconnectAttemptRef.current = 0;
+        connectWebSocket();
       }
     };
 
-    window.addEventListener("focus", handleMobileResume);
-    window.addEventListener("pageshow", handleMobileResume);
-    window.addEventListener("online", handleMobileResume);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onOnline);
 
     return () => {
-      window.removeEventListener("focus", handleMobileResume);
-      window.removeEventListener("pageshow", handleMobileResume);
-      window.removeEventListener("online", handleMobileResume);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
     };
   }, [tournamentId, connectWebSocket]);
 
   // Actions to send via WebSocket
   const sendWsAction = (action: string, payload: Record<string, any> = {}) => {
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-      alert("Auction WebSocket disconnected. Reconnecting to live floor...");
+      setBannerNotice("⚠️ Reconnecting to live floor, please wait...");
       return;
     }
-    socketRef.current.send(JSON.stringify({ action, ...payload }));
+    try {
+      socketRef.current.send(JSON.stringify({ action, ...payload }));
+    } catch (err) {
+      console.error("[LiveAuction] Failed to send WS message:", err);
+    }
   };
 
   // Active player on block details

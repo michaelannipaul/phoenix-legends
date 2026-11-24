@@ -10,6 +10,7 @@ Supports:
 
 from datetime import datetime, timezone, timedelta
 import asyncio
+import json
 from typing import List, Optional, Dict, Any, Generator
 from contextlib import contextmanager
 import logging
@@ -1520,7 +1521,36 @@ async def auction_websocket_endpoint(
 
     try:
         while True:
-            data = await websocket.receive_json()
+            try:
+                raw_text = await websocket.receive_text()
+            except WebSocketDisconnect:
+                break
+            except Exception as e:
+                logger.debug(f"Auction WS receive ended: {e}")
+                break
+
+            if not raw_text or not raw_text.strip():
+                continue
+
+            cleaned_text = raw_text.strip()
+            # Fast-path plain string "ping"
+            if cleaned_text.lower() in ("ping", '"ping"'):
+                await websocket.send_json({
+                    "type": "pong",
+                    "action": "PONG",
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                })
+                continue
+
+            try:
+                data = json.loads(cleaned_text)
+            except Exception:
+                logger.debug(f"Non-JSON message ignored on auction WS: {cleaned_text[:50]}")
+                continue
+
+            if not isinstance(data, dict):
+                continue
+
             action = data.get("action") or data.get("type")
             user_role = user_info["role"]
 
@@ -1842,35 +1872,25 @@ async def auction_websocket_endpoint(
                 )
 
     except WebSocketDisconnect:
-        auction_manager.disconnect(websocket, tournament_id)
-        await auction_manager.broadcast(
-            tournament_id,
-            {
-                "type": "SPECTATOR_COUNT",
-                "count": room.get_spectator_count(),
-            },
-        )
-        await auction_manager.broadcast(
-            tournament_id,
-            {
-                "type": "VIEWER_UPDATE",
-                "viewers": room.get_viewers(),
-            },
-        )
+        pass
     except Exception as e:
         logger.error(f"Auction WebSocket error: {e}")
+    finally:
         auction_manager.disconnect(websocket, tournament_id)
-        await auction_manager.broadcast(
-            tournament_id,
-            {
-                "type": "SPECTATOR_COUNT",
-                "count": room.get_spectator_count(),
-            },
-        )
-        await auction_manager.broadcast(
-            tournament_id,
-            {
-                "type": "VIEWER_UPDATE",
-                "viewers": room.get_viewers(),
-            },
-        )
+        try:
+            await auction_manager.broadcast(
+                tournament_id,
+                {
+                    "type": "SPECTATOR_COUNT",
+                    "count": room.get_spectator_count(),
+                },
+            )
+            await auction_manager.broadcast(
+                tournament_id,
+                {
+                    "type": "VIEWER_UPDATE",
+                    "viewers": room.get_viewers(),
+                },
+            )
+        except Exception:
+            pass
