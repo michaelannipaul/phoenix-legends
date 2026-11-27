@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tournament } from "@/types";
-import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel, CreditCard, User } from "lucide-react";
+import { Trophy, Calendar, Users, IndianRupee, Flame, CheckCircle, ArrowRight, Gavel, CreditCard, User, FileText } from "lucide-react";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { useAuth } from "@/context/AuthContext";
 import { createRazorpayOrder, verifyRazorpayPayment } from "@/lib/apiClient";
@@ -237,18 +237,33 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
         </div>
 
         {/* Tournament Title */}
-        <h3 className="mb-2 text-lg font-bold text-white transition-colors group-hover:text-[#ff7722] font-display">
+        <h3 className="mb-1.5 text-lg font-bold text-white transition-colors group-hover:text-[#ff7722] font-display">
           {tournament.title}
         </h3>
 
+        {tournament.description && (
+          <p className="mb-2.5 text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+            {tournament.description}
+          </p>
+        )}
+
         {/* Date & Schedule */}
-        <div className="mb-4 flex items-center gap-2 text-xs text-neutral-400">
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
           <Calendar className="h-3.5 w-3.5 text-neutral-500" />
           <span>{formattedDate}</span>
           {tournament.format && (
             <>
               <span>•</span>
               <span className="text-neutral-400">{tournament.format}</span>
+            </>
+          )}
+          {tournament.rulebook_pdf_url && (
+            <>
+              <span>•</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-400">
+                <FileText className="h-3 w-3" />
+                PDF Rules
+              </span>
             </>
           )}
         </div>

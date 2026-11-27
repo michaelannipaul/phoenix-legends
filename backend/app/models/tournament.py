@@ -17,9 +17,9 @@ Statuses:
 
 import enum
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, JSON
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, JSON, Text, LargeBinary
 from sqlalchemy.sql import func
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, deferred
 from app.db.session import Base
 
 
@@ -114,6 +114,33 @@ class Tournament(Base):
         default=100.0,
         nullable=False,
         doc="Starting purse budget in Crores allocated to each franchise",
+    )
+    description = Column(
+        Text,
+        nullable=True,
+        doc="Detailed tournament overview and description for players",
+    )
+    rules = Column(
+        Text,
+        nullable=True,
+        doc="Tournament-specific rules, match settings, and regulations",
+    )
+    rulebook_pdf_url = Column(
+        String(500),
+        nullable=True,
+        doc="Optional URL or endpoint path to downloadable tournament PDF rulebook",
+    )
+    rulebook_pdf_filename = Column(
+        String(255),
+        nullable=True,
+        doc="Original filename of the uploaded PDF rulebook",
+    )
+    rulebook_pdf_data = deferred(
+        Column(
+            LargeBinary,
+            nullable=True,
+            doc="Binary PDF content stored safely in DB for persistent downloads",
+        )
     )
     auto_timer_enabled = Column(
         Boolean,

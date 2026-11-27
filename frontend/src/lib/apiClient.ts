@@ -262,6 +262,50 @@ export const tournamentApi = {
   },
 
   /**
+   * Upload an official PDF rulebook for a tournament (Admin only).
+   */
+  async uploadRulebookPdf(tournamentId: number, file: File): Promise<Tournament> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await apiClient.post<Tournament>(
+      `/tournaments/${tournamentId}/rulebook-pdf`,
+      formData,
+      {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      }
+    );
+    return response.data;
+  },
+
+  /**
+   * Remove the attached PDF rulebook from a tournament (Admin only).
+   */
+  async deleteRulebookPdf(tournamentId: number): Promise<Tournament> {
+    const response = await apiClient.delete<Tournament>(
+      `/tournaments/${tournamentId}/rulebook-pdf`
+    );
+    return response.data;
+  },
+
+  /**
+   * Resolve a playable/downloadable URL for a tournament's rulebook PDF.
+   */
+  getRulebookPdfHref(
+    tournamentId: number,
+    rulebookPdfUrl?: string | null,
+    download = false
+  ): string | null {
+    if (!rulebookPdfUrl) return null;
+    if (/^https?:\/\//i.test(rulebookPdfUrl)) {
+      return rulebookPdfUrl;
+    }
+    const base = API_BASE_URL.replace(/\/+$/, "");
+    return `${base}/tournaments/${tournamentId}/rulebook-pdf${download ? "?download=true" : ""}`;
+  },
+
+  /**
    * Register the authenticated user for an upcoming tournament.
    * Requires competitor details: name, game_id, game_name, and availability confirmation.
    */

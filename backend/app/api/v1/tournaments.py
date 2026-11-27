@@ -29,10 +29,12 @@ DATA FLOW & ARCHITECTURE:
 
 import csv
 import io
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request, Body, UploadFile, File
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -62,6 +64,38 @@ from app.schemas.match import MatchFixtureResponse
 
 router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
 admin_router = APIRouter(prefix="/admin/tournaments", tags=["Admin Tournaments"])
+
+MAX_RULEBOOK_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def _serialize_tournament(t: Tournament, reg_count: int) -> TournamentResponse:
+    """Serialize a Tournament ORM row into a TournamentResponse."""
+    is_auc = bool(getattr(t, "is_auction", False))
+    default_fmt = "auction" if is_auc else "individual"
+    return TournamentResponse(
+        id=t.id,
+        title=t.title,
+        game_type=t.game_type,
+        format_type=t.format_type,
+        requires_squad_registration=bool(getattr(t, "requires_squad_registration", False)),
+        knockout_format=getattr(t, "knockout_format", KnockoutFormat.SINGLE_MATCH),
+        is_auction=is_auc,
+        match_format=getattr(t, "match_format", default_fmt) or default_fmt,
+        team_size=int(getattr(t, "team_size", 1) or 1),
+        registration_config=getattr(t, "registration_config", None) or {},
+        default_purse=float(getattr(t, "default_purse", 100.0) or 100.0),
+        description=getattr(t, "description", None),
+        rules=getattr(t, "rules", None),
+        rulebook_pdf_url=getattr(t, "rulebook_pdf_url", None),
+        rulebook_pdf_filename=getattr(t, "rulebook_pdf_filename", None),
+        entry_fee=t.entry_fee,
+        prize_pool=t.prize_pool,
+        start_date=t.start_date,
+        status=t.status,
+        is_deleted=bool(getattr(t, "is_deleted", False)),
+        created_at=t.created_at,
+        registered_players_count=reg_count,
+    )
 
 
 @router.get(
@@ -126,26 +160,7 @@ def list_tournaments(
             or 0
         )
 
-        item = TournamentResponse(
-            id=t.id,
-            title=t.title,
-            game_type=t.game_type,
-            format_type=t.format_type,
-            requires_squad_registration=bool(getattr(t, "requires_squad_registration", False)),
-            knockout_format=getattr(t, "knockout_format", KnockoutFormat.SINGLE_MATCH),
-            is_auction=bool(getattr(t, "is_auction", False)),
-            match_format=getattr(t, "match_format", "auction" if getattr(t, "is_auction", False) else "individual") or ("auction" if getattr(t, "is_auction", False) else "individual"),
-            team_size=int(getattr(t, "team_size", 1) or 1),
-            registration_config=getattr(t, "registration_config", None) or {},
-            default_purse=float(getattr(t, "default_purse", 100.0) or 100.0),
-            entry_fee=t.entry_fee,
-            prize_pool=t.prize_pool,
-            start_date=t.start_date,
-            status=t.status,
-            created_at=t.created_at,
-            registered_players_count=reg_count,
-        )
-        results.append(item)
+        results.append(_serialize_tournament(t, reg_count))
 
     return results
 
@@ -214,6 +229,10 @@ def create_tournament(
         team_size=t_size,
         registration_config=getattr(payload, "registration_config", None) or {},
         default_purse=float(payload.default_purse or 100.0),
+        description=payload.description.strip() if payload.description else None,
+        rules=payload.rules.strip() if payload.rules else None,
+        rulebook_pdf_url=payload.rulebook_pdf_url.strip() if payload.rulebook_pdf_url else None,
+        rulebook_pdf_filename=payload.rulebook_pdf_filename.strip() if payload.rulebook_pdf_filename else None,
         entry_fee=payload.entry_fee,
         prize_pool=payload.prize_pool,
         start_date=start_dt,
@@ -225,25 +244,7 @@ def create_tournament(
     db.commit()
     db.refresh(new_tournament)
 
-    return TournamentResponse(
-        id=new_tournament.id,
-        title=new_tournament.title,
-        game_type=new_tournament.game_type,
-        format_type=new_tournament.format_type,
-        requires_squad_registration=bool(new_tournament.requires_squad_registration),
-        knockout_format=new_tournament.knockout_format,
-        is_auction=bool(new_tournament.is_auction),
-        match_format=new_tournament.match_format,
-        team_size=new_tournament.team_size,
-        registration_config=new_tournament.registration_config or {},
-        default_purse=float(new_tournament.default_purse or 100.0),
-        entry_fee=new_tournament.entry_fee,
-        prize_pool=new_tournament.prize_pool,
-        start_date=new_tournament.start_date,
-        status=new_tournament.status,
-        created_at=new_tournament.created_at,
-        registered_players_count=0,
-    )
+    return _serialize_tournament(new_tournament, 0)
 
 
 class TournamentRegisterPayload(BaseModel):
@@ -884,25 +885,7 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
         or 0
     )
 
-    return TournamentResponse(
-        id=tournament.id,
-        title=tournament.title,
-        game_type=tournament.game_type,
-        format_type=tournament.format_type,
-        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
-        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
-        is_auction=bool(getattr(tournament, "is_auction", False)),
-        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
-        team_size=int(getattr(tournament, "team_size", 1) or 1),
-        registration_config=getattr(tournament, "registration_config", None) or {},
-        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
-        entry_fee=tournament.entry_fee,
-        prize_pool=tournament.prize_pool,
-        start_date=tournament.start_date,
-        status=tournament.status,
-        created_at=tournament.created_at,
-        registered_players_count=reg_count,
-    )
+    return _serialize_tournament(tournament, reg_count)
 
 
 @router.patch(
@@ -950,6 +933,22 @@ def update_tournament(
         tournament.registration_config = payload.registration_config
     if payload.default_purse is not None:
         tournament.default_purse = payload.default_purse
+    if payload.description is not None:
+        tournament.description = payload.description.strip() or None
+    if payload.rules is not None:
+        tournament.rules = payload.rules.strip() or None
+    if payload.rulebook_pdf_url is not None:
+        cleaned_url = payload.rulebook_pdf_url.strip()
+        if not cleaned_url:
+            tournament.rulebook_pdf_url = None
+            tournament.rulebook_pdf_filename = None
+            tournament.rulebook_pdf_data = None
+        else:
+            tournament.rulebook_pdf_url = cleaned_url
+            if cleaned_url.startswith(("http://", "https://")):
+                tournament.rulebook_pdf_data = None
+    if payload.rulebook_pdf_filename is not None:
+        tournament.rulebook_pdf_filename = payload.rulebook_pdf_filename.strip() or None
     if payload.entry_fee is not None:
         tournament.entry_fee = payload.entry_fee
     if payload.prize_pool is not None:
@@ -968,25 +967,7 @@ def update_tournament(
         .scalar()
         or 0
     )
-    return TournamentResponse(
-        id=tournament.id,
-        title=tournament.title,
-        game_type=tournament.game_type,
-        format_type=tournament.format_type,
-        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
-        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
-        is_auction=bool(getattr(tournament, "is_auction", False)),
-        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
-        team_size=int(getattr(tournament, "team_size", 1) or 1),
-        registration_config=getattr(tournament, "registration_config", None) or {},
-        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
-        entry_fee=tournament.entry_fee,
-        prize_pool=tournament.prize_pool,
-        start_date=tournament.start_date,
-        status=tournament.status,
-        created_at=tournament.created_at,
-        registered_players_count=reg_count,
-    )
+    return _serialize_tournament(tournament, reg_count)
 
 
 @router.patch(
@@ -1045,26 +1026,134 @@ def patch_tournament_status(
         .scalar() or 0
     )
 
-    return TournamentResponse(
-        id=tournament.id,
-        title=tournament.title,
-        game_type=tournament.game_type,
-        format_type=tournament.format_type,
-        requires_squad_registration=bool(getattr(tournament, "requires_squad_registration", False)),
-        knockout_format=getattr(tournament, "knockout_format", KnockoutFormat.SINGLE_MATCH),
-        is_auction=bool(getattr(tournament, "is_auction", False)),
-        match_format=getattr(tournament, "match_format", "auction" if getattr(tournament, "is_auction", False) else "individual") or ("auction" if getattr(tournament, "is_auction", False) else "individual"),
-        team_size=int(getattr(tournament, "team_size", 1) or 1),
-        registration_config=getattr(tournament, "registration_config", None) or {},
-        default_purse=float(getattr(tournament, "default_purse", 100.0) or 100.0),
-        entry_fee=tournament.entry_fee,
-        prize_pool=tournament.prize_pool,
-        start_date=tournament.start_date,
-        status=tournament.status,
-        is_deleted=tournament.is_deleted,
-        created_at=tournament.created_at,
-        registered_players_count=reg_count,
+    return _serialize_tournament(tournament, reg_count)
+
+
+def _sanitize_pdf_filename(raw_name: Optional[str], tournament_id: int) -> str:
+    base = (raw_name or "").replace("\\", "/").split("/")[-1].strip()
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base)
+    if not cleaned:
+        cleaned = f"tournament_{tournament_id}_rulebook.pdf"
+    if not cleaned.lower().endswith(".pdf"):
+        cleaned = f"{cleaned}.pdf"
+    return cleaned[:200]
+
+
+@router.post(
+    "/{tournament_id}/rulebook-pdf",
+    response_model=TournamentResponse,
+    summary="Upload a PDF rulebook for a tournament (Admin only)",
+    description="Stores an official PDF rulebook (max 10 MB) in the database for persistent player viewing/downloading.",
+)
+async def upload_tournament_rulebook_pdf(
+    tournament_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> TournamentResponse:
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded PDF file is empty.")
+    if len(content) > MAX_RULEBOOK_PDF_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="PDF file is too large. Maximum allowed size is 10 MB.",
+        )
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file format. Please upload a valid PDF document.",
+        )
+
+    safe_name = _sanitize_pdf_filename(file.filename, tournament_id)
+    tournament.rulebook_pdf_data = content
+    tournament.rulebook_pdf_filename = safe_name
+    tournament.rulebook_pdf_url = f"/api/tournaments/{tournament_id}/rulebook-pdf"
+
+    db.commit()
+    db.refresh(tournament)
+
+    reg_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.tournament_id == tournament.id, Registration.is_deleted == False)
+        .scalar()
+        or 0
     )
+    return _serialize_tournament(tournament, reg_count)
+
+
+@router.get(
+    "/{tournament_id}/rulebook-pdf",
+    summary="View or download tournament PDF rulebook",
+    description="Streams the uploaded tournament PDF rulebook inline or as an attachment (?download=true).",
+)
+def get_tournament_rulebook_pdf(
+    tournament_id: int,
+    download: bool = Query(False, description="Set true to force browser file download"),
+    db: Session = Depends(get_db),
+):
+    tournament = (
+        db.query(Tournament)
+        .filter(Tournament.id == tournament_id, Tournament.is_deleted == False)
+        .first()
+    )
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found.")
+
+    pdf_bytes = getattr(tournament, "rulebook_pdf_data", None)
+    if pdf_bytes:
+        filename = _sanitize_pdf_filename(getattr(tournament, "rulebook_pdf_filename", None), tournament_id)
+        disposition = "attachment" if download else "inline"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'{disposition}; filename="{filename}"',
+                "Cache-Control": "public, max-age=300",
+            },
+        )
+
+    ext_url = getattr(tournament, "rulebook_pdf_url", None)
+    if ext_url and ext_url.startswith(("http://", "https://")):
+        return RedirectResponse(url=ext_url)
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="No PDF rulebook is attached to this tournament.",
+    )
+
+
+@router.delete(
+    "/{tournament_id}/rulebook-pdf",
+    response_model=TournamentResponse,
+    summary="Remove PDF rulebook from tournament (Admin only)",
+)
+def delete_tournament_rulebook_pdf(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> TournamentResponse:
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found.")
+
+    tournament.rulebook_pdf_data = None
+    tournament.rulebook_pdf_filename = None
+    tournament.rulebook_pdf_url = None
+    db.commit()
+    db.refresh(tournament)
+
+    reg_count = (
+        db.query(func.count(Registration.id))
+        .filter(Registration.tournament_id == tournament.id, Registration.is_deleted == False)
+        .scalar()
+        or 0
+    )
+    return _serialize_tournament(tournament, reg_count)
 
 
 @router.get(

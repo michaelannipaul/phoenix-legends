@@ -67,6 +67,10 @@ export interface Tournament {
   team_size?: number;
   registration_config?: TournamentRegistrationConfig;
   default_purse?: number;
+  description?: string | null;
+  rules?: string | null;
+  rulebook_pdf_url?: string | null;
+  rulebook_pdf_filename?: string | null;
   entry_fee: number;
   prize_pool: number;
   start_date: string;
@@ -424,6 +428,10 @@ export interface TournamentCreatePayload {
   team_size?: number;
   registration_config?: TournamentRegistrationConfig;
   default_purse?: number;
+  description?: string | null;
+  rules?: string | null;
+  rulebook_pdf_url?: string | null;
+  rulebook_pdf_filename?: string | null;
   entry_fee: number;
   prize_pool: number;
   start_date: string;

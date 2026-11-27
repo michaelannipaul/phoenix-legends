@@ -58,6 +58,8 @@ import {
   UserCheck,
   Sliders,
   CheckSquare,
+  Upload,
+  BookOpen,
 } from "lucide-react";
 import { RosterDocumentModal } from "@/components/RosterDocumentModal";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
@@ -160,6 +162,11 @@ export const AdminDashboard: React.FC = () => {
   const [tourneyTeamSize, setTourneyTeamSize] = useState<number>(1);
   const [tourneyRequireTeamName, setTourneyRequireTeamName] = useState<boolean>(true);
   const [tourneyAuctionBannerNote, setTourneyAuctionBannerNote] = useState<string>("");
+  const [tourneyDescription, setTourneyDescription] = useState<string>("");
+  const [tourneyRules, setTourneyRules] = useState<string>("");
+  const [tourneyRulebookPdfUrl, setTourneyRulebookPdfUrl] = useState<string>("");
+  const [tourneyRulebookPdfFilename, setTourneyRulebookPdfFilename] = useState<string>("");
+  const [tourneyRulebookFile, setTourneyRulebookFile] = useState<File | null>(null);
   const [tourneyCustomFields, setTourneyCustomFields] = useState<RegistrationCustomField[]>([]);
   const [showFormPreview, setShowFormPreview] = useState<boolean>(false);
   const [selectedAuctionTourney, setSelectedAuctionTourney] = useState<Tournament | null>(null);
@@ -619,6 +626,11 @@ export const AdminDashboard: React.FC = () => {
     setTourneyIsAuction(isAuction);
     setTourneyTeamSize(tourney.team_size || (mFormat === "coop" ? 2 : 1));
     setTourneyDefaultPurse(tourney.default_purse || 100.0);
+    setTourneyDescription(tourney.description || "");
+    setTourneyRules(tourney.rules || "");
+    setTourneyRulebookPdfUrl(tourney.rulebook_pdf_url || "");
+    setTourneyRulebookPdfFilename(tourney.rulebook_pdf_filename || "");
+    setTourneyRulebookFile(null);
 
     const cfg = tourney.registration_config;
     if (cfg) {
@@ -649,6 +661,11 @@ export const AdminDashboard: React.FC = () => {
     setTourneyTeamSize(1);
     setTourneyDefaultPurse(100.0);
     setTourneyAuctionBannerNote("");
+    setTourneyDescription("");
+    setTourneyRules("");
+    setTourneyRulebookPdfUrl("");
+    setTourneyRulebookPdfFilename("");
+    setTourneyRulebookFile(null);
     setTourneyCustomFields([]);
     setSuccessMsg("Cancelled edit mode.");
   };
@@ -689,6 +706,11 @@ export const AdminDashboard: React.FC = () => {
       knockout_format: tourneyKnockoutFormat,
       is_auction: isAuction,
       default_purse: Number(tourneyDefaultPurse) || 100.0,
+      description: tourneyDescription.trim() || null,
+      rules: tourneyRules.trim() || null,
+      ...(tourneyRulebookFile
+        ? {}
+        : { rulebook_pdf_url: tourneyRulebookPdfUrl.trim() || null }),
       entry_fee: Number(tourneyEntryFee) || 0,
       prize_pool: Number(tourneyPrizePool) || 0,
       start_date: new Date(tourneyStartDate).toISOString(),
@@ -697,12 +719,21 @@ export const AdminDashboard: React.FC = () => {
 
     setActionLoading(true);
     try {
+      let targetTourneyId: number;
       if (editingTourneyId) {
         const updated = await tournamentApi.update(editingTourneyId, payload);
+        targetTourneyId = updated.id;
+        if (tourneyRulebookFile) {
+          await tournamentApi.uploadRulebookPdf(targetTourneyId, tourneyRulebookFile);
+        }
         setSuccessMsg(`Tournament "${updated.title}" successfully updated!`);
         handleCancelEdit();
       } else {
         const created = await tournamentApi.create(payload);
+        targetTourneyId = created.id;
+        if (tourneyRulebookFile) {
+          await tournamentApi.uploadRulebookPdf(targetTourneyId, tourneyRulebookFile);
+        }
         setSuccessMsg(`Tournament "${created.title}" successfully launched with ${created.format_type} (${created.match_format?.toUpperCase() || "INDIVIDUAL"}) format!`);
         setTourneyTitle("");
         setTourneyStartDate("");
@@ -713,6 +744,11 @@ export const AdminDashboard: React.FC = () => {
         setTourneyTeamSize(1);
         setTourneyDefaultPurse(100.0);
         setTourneyAuctionBannerNote("");
+        setTourneyDescription("");
+        setTourneyRules("");
+        setTourneyRulebookPdfUrl("");
+        setTourneyRulebookPdfFilename("");
+        setTourneyRulebookFile(null);
         setTourneyCustomFields([]);
       }
       fetchTournaments();
@@ -1514,6 +1550,152 @@ export const AdminDashboard: React.FC = () => {
                   onChange={(e) => setTourneyStartDate(e.target.value)}
                   className="w-full bg-[#18181f] text-white px-3.5 py-2.5 rounded-lg border border-[#2d2d38] text-sm focus:outline-none focus:border-[#ff5500]"
                 />
+              </div>
+
+              {/* =================================================================== */}
+              {/* DESCRIPTION, RULES & OPTIONAL PDF RULEBOOK                          */}
+              {/* =================================================================== */}
+              <div className="p-3.5 rounded-xl bg-[#13131c] border border-[#282838] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-white uppercase tracking-wider font-display flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Tournament Info, Rules & Rulebook PDF</span>
+                    </span>
+                    <p className="text-[10px] text-neutral-400 mt-0.5">
+                      Optional details shown to players on the tournament page & registration flow.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Tournament Description
+                  </label>
+                  <textarea
+                    id="admin-tourney-description"
+                    rows={3}
+                    value={tourneyDescription}
+                    onChange={(e) => setTourneyDescription(e.target.value)}
+                    placeholder="Explain the tournament format, schedule highlights, prize breakdown, and what players should expect..."
+                    className="w-full bg-[#18181f] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-cyan-500 placeholder:text-neutral-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                    Tournament Rules & Match Regulations
+                  </label>
+                  <textarea
+                    id="admin-tourney-rules"
+                    rows={4}
+                    value={tourneyRules}
+                    onChange={(e) => setTourneyRules(e.target.value)}
+                    placeholder={"e.g.\n• Match Duration: 6 Minutes | Difficulty: Superstar\n• Extra Time & Penalties: ON for Knockouts\n• Screenshot proof required within 15 mins of full-time"}
+                    className="w-full bg-[#18181f] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-cyan-500 placeholder:text-neutral-500"
+                  />
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider">
+                    Official Rulebook PDF (Optional, Max 10 MB)
+                  </label>
+
+                  {/* Existing uploaded PDF preview / remove */}
+                  {tourneyRulebookPdfUrl && !tourneyRulebookFile && (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                        <span className="text-emerald-200 truncate font-medium">
+                          {tourneyRulebookPdfFilename || "Attached Rulebook PDF"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {editingTourneyId && (
+                          <a
+                            href={tournamentApi.getRulebookPdfHref(editingTourneyId, tourneyRulebookPdfUrl) || "#"}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-bold text-cyan-400 hover:underline flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            View
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (editingTourneyId) {
+                              try {
+                                await tournamentApi.deleteRulebookPdf(editingTourneyId);
+                                setSuccessMsg("Removed PDF rulebook from tournament.");
+                              } catch (err) {
+                                setErrorMsg(formatErrorMessage(err, "Failed to remove PDF."));
+                                return;
+                              }
+                            }
+                            setTourneyRulebookPdfUrl("");
+                            setTourneyRulebookPdfFilename("");
+                          }}
+                          className="text-[11px] font-bold text-red-400 hover:text-red-300 cursor-pointer flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Newly selected file pill */}
+                  {tourneyRulebookFile && (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-cyan-950/30 border border-cyan-500/40 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                        <span className="text-cyan-200 truncate font-medium">
+                          Ready to upload: {tourneyRulebookFile.name} ({(tourneyRulebookFile.size / (1024 * 1024)).toFixed(2)} MB)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTourneyRulebookFile(null)}
+                        className="text-[11px] font-bold text-red-400 hover:text-red-300 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#181824] hover:bg-[#1e1e2e] border border-dashed border-[#343448] text-xs font-semibold text-neutral-300 cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>{tourneyRulebookFile ? "Change PDF File" : "Upload PDF File"}</span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          if (f.size > 10 * 1024 * 1024) {
+                            setErrorMsg("PDF file must be 10 MB or smaller.");
+                            return;
+                          }
+                          setTourneyRulebookFile(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+
+                    <input
+                      type="url"
+                      value={tourneyRulebookFile ? "" : (tourneyRulebookPdfUrl.startsWith("/api/") ? "" : tourneyRulebookPdfUrl)}
+                      disabled={Boolean(tourneyRulebookFile)}
+                      onChange={(e) => setTourneyRulebookPdfUrl(e.target.value)}
+                      placeholder="Or paste external PDF link (https://...)"
+                      className="w-full bg-[#18181f] text-white px-3 py-2 rounded-lg border border-[#2d2d38] text-xs focus:outline-none focus:border-cyan-500 placeholder:text-neutral-500 disabled:opacity-40"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* =================================================================== */}

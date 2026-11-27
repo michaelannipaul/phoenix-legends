@@ -36,6 +36,10 @@ import {
   Gavel,
   Settings,
   GitBranch,
+  BookOpen,
+  Download,
+  ExternalLink,
+  ScrollText,
 } from "lucide-react";
 import TournamentRegistrationModal from "@/components/TournamentRegistrationModal";
 import RosterDocumentModal from "@/components/RosterDocumentModal";
@@ -59,7 +63,7 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
   const { user, isAdmin, isAuthenticated } = useAuth();
 
   // Tab state
-  const [activeTab, setActiveTab] = useState<"standings" | "fixtures" | "bracket" | "statistics" | "announcements" | "roster">("standings");
+  const [activeTab, setActiveTab] = useState<"standings" | "overview" | "fixtures" | "bracket" | "statistics" | "announcements" | "roster">("standings");
   const [selectedMatchDetailsId, setSelectedMatchDetailsId] = useState<number | null>(null);
 
   // Data states
@@ -393,7 +397,37 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
                 <Users className="w-3.5 h-3.5 text-cyan-400" />
                 Competitors: <strong className="text-white">{tournament.registered_players_count || registrations.length}</strong>
               </span>
+              {tournament.rulebook_pdf_url && (
+                <>
+                  <span>•</span>
+                  <a
+                    href={tournamentApi.getRulebookPdfHref(tournament.id, tournament.rulebook_pdf_url) || "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Rulebook PDF</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </>
+              )}
             </div>
+
+            {tournament.description && (
+              <div className="pt-1.5 max-w-2xl">
+                <p className="text-xs sm:text-sm text-neutral-300 line-clamp-2 leading-relaxed">
+                  {tournament.description}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("overview")}
+                  className="mt-1 text-[11px] font-bold text-[#ff7722] hover:text-[#ff5500] uppercase tracking-wider cursor-pointer"
+                >
+                  Read Full Overview & Rules →
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -474,6 +508,23 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
           >
             <Trophy className="w-3.5 h-3.5" />
             <span>Live Points Table</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("overview")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "overview"
+                ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-[0_0_15px_rgba(6,182,212,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Overview & Rules</span>
+            {tournament.rulebook_pdf_url && (
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[9px] font-bold">
+                PDF
+              </span>
+            )}
           </button>
 
           <button
@@ -559,6 +610,128 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
             standings={standings}
             formatType={tournament.format_type}
           />
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB: OVERVIEW, RULES & PDF RULEBOOK                                 */}
+      {/* =================================================================== */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Description & Rules */}
+            <div className="lg:col-span-2 space-y-6">
+              <div className="rounded-2xl border border-[#252530] bg-[#121218] p-6 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-display font-bold uppercase tracking-wider text-white">
+                  <BookOpen className="w-4 h-4 text-cyan-400" />
+                  <h2>Tournament Description</h2>
+                </div>
+                {tournament.description ? (
+                  <p className="text-sm text-neutral-300 leading-relaxed whitespace-pre-line">
+                    {tournament.description}
+                  </p>
+                ) : (
+                  <p className="text-sm text-neutral-500 italic">
+                    No additional description has been provided for this tournament yet.
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-[#252530] bg-[#121218] p-6 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-display font-bold uppercase tracking-wider text-white">
+                  <ScrollText className="w-4 h-4 text-[#ff5500]" />
+                  <h2>Rules & Match Regulations</h2>
+                </div>
+                {tournament.rules ? (
+                  <div className="text-sm text-neutral-300 leading-relaxed whitespace-pre-line bg-[#0d0d12] p-4 rounded-xl border border-[#1f1f29]">
+                    {tournament.rules}
+                  </div>
+                ) : (
+                  <p className="text-sm text-neutral-500 italic">
+                    Standard Phoenix Legends competition rules apply. Check the{" "}
+                    <Link href="/rules" className="text-cyan-400 hover:underline">
+                      Global Arena Rules
+                    </Link>{" "}
+                    for details.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Sidebar: Format Summary & Rulebook PDF */}
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-[#252530] bg-[#121218] p-6 space-y-4">
+                <div className="flex items-center gap-2 text-sm font-display font-bold uppercase tracking-wider text-white">
+                  <FileText className="w-4 h-4 text-emerald-400" />
+                  <h2>Official Rulebook PDF</h2>
+                </div>
+
+                {tournament.rulebook_pdf_url ? (
+                  <div className="space-y-3">
+                    <div className="p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 space-y-1">
+                      <p className="text-xs font-bold text-emerald-300 truncate">
+                        {tournament.rulebook_pdf_filename || "Official_Tournament_Rulebook.pdf"}
+                      </p>
+                      <p className="text-[11px] text-neutral-400">
+                        Download or view the complete rulebook document prepared by the organizers.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <a
+                        href={tournamentApi.getRulebookPdfHref(tournament.id, tournament.rulebook_pdf_url) || "#"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 text-white text-xs font-display font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>View Rulebook PDF</span>
+                      </a>
+
+                      <a
+                        href={tournamentApi.getRulebookPdfHref(tournament.id, tournament.rulebook_pdf_url, true) || "#"}
+                        download={tournament.rulebook_pdf_filename || `tournament_${tournament.id}_rulebook.pdf`}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#1a1a24] hover:bg-[#232330] border border-[#2e2e3d] text-neutral-200 text-xs font-display font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
+                      >
+                        <Download className="w-4 h-4 text-emerald-400" />
+                        <span>Download PDF</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-neutral-500 italic">
+                    No PDF rulebook attached for this tournament.
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-[#252530] bg-[#121218] p-6 space-y-3 text-xs">
+                <h3 className="text-xs font-display font-bold uppercase tracking-wider text-neutral-400">
+                  Quick Format Summary
+                </h3>
+                <div className="space-y-2 text-neutral-300">
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500">Game</span>
+                    <span className="font-semibold text-white">{tournament.game_type}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500">Bracket Format</span>
+                    <span className="font-semibold text-white">{tournament.format_type || "Knockout"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-500">Match Mode</span>
+                    <span className="font-semibold text-white uppercase">
+                      {tournament.match_format === "coop"
+                        ? `${tournament.team_size || 2}v${tournament.team_size || 2} Co-op`
+                        : tournament.is_auction || tournament.match_format === "auction"
+                        ? "Live Auction"
+                        : "1v1 Individual"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

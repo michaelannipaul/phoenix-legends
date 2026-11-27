@@ -48,6 +48,24 @@ class TournamentBase(BaseModel):
         ge=0.0,
         description="Default franchise purse balance in Crores (Cr)",
     )
+    description: Optional[str] = Field(
+        default=None,
+        description="Detailed tournament overview and description for players",
+    )
+    rules: Optional[str] = Field(
+        default=None,
+        description="Tournament-specific rules, match settings, and regulations",
+    )
+    rulebook_pdf_url: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="Optional URL or endpoint path to downloadable tournament PDF rulebook",
+    )
+    rulebook_pdf_filename: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Original filename of uploaded PDF rulebook",
+    )
     entry_fee: int = Field(default=0, ge=0, description="Entry fee in INR (0 for free tournament, >0 for paid in INR)")
     prize_pool: float = Field(default=0.0, ge=0.0, description="Total prize pool value in INR")
     start_date: datetime = Field(..., description="Scheduled start timestamp (UTC or ISO 8601)")
@@ -74,6 +92,10 @@ class TournamentUpdate(BaseModel):
     team_size: Optional[int] = Field(None, ge=1, le=11)
     registration_config: Optional[dict] = None
     default_purse: Optional[float] = Field(None, ge=0.0)
+    description: Optional[str] = None
+    rules: Optional[str] = None
+    rulebook_pdf_url: Optional[str] = Field(None, max_length=500)
+    rulebook_pdf_filename: Optional[str] = Field(None, max_length=255)
     entry_fee: Optional[int] = Field(None, ge=0)
     prize_pool: Optional[float] = Field(None, ge=0.0)
     start_date: Optional[datetime] = None

@@ -23,6 +23,9 @@ import {
   BadgeCheck,
   ArrowLeft,
   Flame,
+  BookOpen,
+  FileText,
+  ExternalLink,
 } from "lucide-react";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import AnimatedArenaBg from "@/components/AnimatedArenaBg";
@@ -370,6 +373,45 @@ export default function StandaloneRegisterPage() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-6 relative">
+          {/* Tournament Info, Rules & Rulebook PDF */}
+          {(tournament.description || tournament.rules || tournament.rulebook_pdf_url) && (
+            <div className="p-4 rounded-xl bg-[#13131b] border border-[#262634] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-display font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4" />
+                  <span>Tournament Info & Rules</span>
+                </span>
+                {tournament.rulebook_pdf_url && (
+                  <a
+                    href={tournamentApi.getRulebookPdfHref(tournament.id, tournament.rulebook_pdf_url) || "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-bold text-cyan-300 uppercase tracking-wider transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Rulebook PDF</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+              {tournament.description && (
+                <p className="text-xs text-neutral-300 leading-relaxed whitespace-pre-line">
+                  {tournament.description}
+                </p>
+              )}
+              {tournament.rules && (
+                <details className="group">
+                  <summary className="text-xs font-semibold text-[#ff7722] cursor-pointer select-none hover:underline">
+                    View Tournament Rules & Regulations
+                  </summary>
+                  <div className="mt-2 p-3 rounded-lg bg-[#0d0d12] border border-[#1f1f2a] text-xs text-neutral-300 whitespace-pre-line max-h-48 overflow-y-auto leading-relaxed">
+                    {tournament.rules}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+
           {/* Auction Mode Banner */}
           {isAuction && (
             <div className="p-4 rounded-xl bg-gradient-to-r from-amber-950/40 via-[#18150f] to-[#101015] border border-amber-500/40 space-y-2">
