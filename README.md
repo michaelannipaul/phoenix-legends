@@ -9,6 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/DATABASE-PostgreSQL_&_SQLAlchemy_2.1-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![WebSockets](https://img.shields.io/badge/REALTIME-WebSocket_Auction_Floor-f59e0b?style=for-the-badge&logo=socketdotio&logoColor=white)](#%EF%B8%8F-system-architecture)
 [![Gemini AI](https://img.shields.io/badge/AI_COACH-Google_Gemini_2.5-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
+[![License: MIT](https://img.shields.io/badge/LICENSE-MIT-22c55e?style=for-the-badge)](LICENSE)
 
 <br/>
 
@@ -143,6 +144,12 @@ set PYTHONPATH=backend
 cd frontend
 npm run build
 ```
+
+---
+
+## 📄 License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
 
 ---
 
