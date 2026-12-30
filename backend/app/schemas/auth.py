@@ -24,6 +24,8 @@ class SignupRequest(BaseModel):
     role: Optional[UserRole] = Field(default=UserRole.PLAYER, description="Account role ('player', 'executive', or 'admin')")
     username: Optional[str] = Field(None, max_length=50, description="Optional username handle")
     secret_role_code: Optional[str] = Field(None, description="Optional secret staff invite code for elevated role assignment")
+    captcha_token: Optional[str] = Field(None, description="Signed captcha challenge token from GET /api/auth/captcha")
+    captcha_answer: Optional[str] = Field(None, max_length=20, description="User-entered captcha verification code")
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
@@ -72,10 +74,12 @@ class SignupResponse(BaseModel):
     """
     Response returned after successful signup.
     """
-    message: str = "User registered successfully. An OTP verification code has been sent to your email."
+    message: str = "Account created and verified successfully!"
     email: EmailStr
     user_id: int
-    is_verified: bool = False
+    is_verified: bool = True
+    access_token: Optional[str] = None
+    token_type: str = "bearer"
     user: Optional[UserResponse] = None
 
 

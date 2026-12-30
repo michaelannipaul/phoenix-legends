@@ -350,6 +350,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
    */
   const signup = async (payload: SignupPayload): Promise<SignupResponse> => {
     const res = await authApi.signup(payload);
+    if (res.access_token && res.user) {
+      const decoded = parseJwt(res.access_token);
+      const extractedId = decoded?.id
+        ? Number(decoded.id)
+        : decoded?.sub
+        ? Number(decoded.sub)
+        : res.user.id;
+      const extractedRole = (decoded?.role as UserRole) || res.user.role;
+
+      setToken(res.access_token);
+      setUser(res.user);
+      setUserId(extractedId);
+      setUserRole(extractedRole);
+
+      localStorage.setItem("phoenix_token", res.access_token);
+      localStorage.setItem("phoenix_user", JSON.stringify(res.user));
+    }
     return res;
   };
 

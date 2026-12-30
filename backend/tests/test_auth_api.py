@@ -26,6 +26,7 @@ Tests:
 """
 
 import os
+import re
 import sys
 import pytest
 from datetime import datetime, timedelta, timezone
@@ -89,30 +90,62 @@ def db():
         session.close()
 
 
+def _solve_captcha(client):
+    cap = client.get("/api/auth/captcha").json()
+    chars = re.findall(r">([A-Z0-9])</text>", cap["captcha_svg"])
+    assert len(chars) == 5
+    return cap["captcha_token"], "".join(chars)
+
+
 # =============================================================================
-# 1. POST /api/auth/signup Tests
+# 1. POST /api/auth/signup Tests (Captcha + Strict Uniqueness)
 # =============================================================================
 
 def test_signup_creates_unverified_user_and_stores_otp(client, db):
     """
-    Test 1: POST /api/auth/signup accepts Name, Email, WhatsApp, Game ID, and Password.
-    Hashes the password, saves user as is_verified=False, generates a 6-digit OTP,
-    saves it to the DB, and mocks sending the OTP email.
+    Test 1: POST /api/auth/signup requires a valid Captcha, creates an active
+    verified user (no OTP email gate), hashes password, and returns JWT.
+    Also verifies wrong Captcha and Captcha replay are rejected (400).
     """
+    token, answer = _solve_captcha(client)
+
+    # Wrong captcha rejected
+    bad_cap_res = client.post("/api/auth/signup", json={
+        "name": "Marcus Rashford",
+        "email": "rashford@phoenixlegends.gg",
+        "whatsapp": "+447700900077",
+        "game_id": "PSN: MRashford10",
+        "password": "SecurePassword123!",
+        "captcha_token": token,
+        "captcha_answer": "WRONG",
+    })
+    assert bad_cap_res.status_code == 400
+    assert "captcha" in bad_cap_res.json()["detail"].lower()
+
     signup_payload = {
         "name": "Marcus Rashford",
         "email": "rashford@phoenixlegends.gg",
         "whatsapp": "+447700900077",
         "game_id": "PSN: MRashford10",
         "password": "SecurePassword123!",
+        "captcha_token": token,
+        "captcha_answer": answer,
     }
 
     res = client.post("/api/auth/signup", json=signup_payload)
     assert res.status_code == 201
     data = res.json()
     assert data["email"] == "rashford@phoenixlegends.gg"
-    assert data["is_verified"] is False
-    assert "OTP verification code" in data["message"]
+    assert data["is_verified"] is True
+    assert "access_token" in data and data["access_token"]
+
+    # Replay of same captcha token must fail
+    replay_res = client.post("/api/auth/signup", json={
+        **signup_payload,
+        "email": "rashford2@phoenixlegends.gg",
+        "whatsapp": "+447700900099",
+    })
+    assert replay_res.status_code == 400
 
     # Verify user in database
     user = db.query(User).filter(User.email == "rashford@phoenixlegends.gg").first()
@@ -120,44 +153,36 @@ def test_signup_creates_unverified_user_and_stores_otp(client, db):
     assert user.name == "Marcus Rashford"
     assert user.whatsapp_number == "+447700900077"
     assert user.game_id == "PSN: MRashford10"
-    assert user.is_verified is False
-    # Verify password was hashed (not stored plain text)
+    assert user.is_verified is True
     assert user.hashed_password != "SecurePassword123!"
     assert user.hashed_password.startswith("$2")
 
-    # Verify 6-digit OTP was generated and saved to DB
-    otp_record = (
-        db.query(OTPVerification)
-        .filter(OTPVerification.email == "rashford@phoenixlegends.gg")
-        .order_by(OTPVerification.created_at.desc())
-        .first()
-    )
-    assert otp_record is not None
-    assert len(otp_record.otp_code) == 6
-    assert otp_record.otp_code.isdigit()
-    assert otp_record.is_used is False
-    assert not otp_record.is_expired
-
 
 def test_signup_duplicate_email_and_whatsapp_prevention(client):
-    """Test duplicate validation for email and WhatsApp."""
+    """Test strict duplicate validation for email (case-insensitive) and phone/WhatsApp (normalized)."""
+    t1, a1 = _solve_captcha(client)
     dup_email_payload = {
         "name": "Marcus Fake",
-        "email": "rashford@phoenixlegends.gg",  # duplicate email
+        "email": "RASHFORD@PHOENIXLEGENDS.GG",  # case-variant duplicate email
         "whatsapp": "+447700900088",
         "game_id": "PSN: MRashfordFake",
         "password": "AnotherPassword123!",
+        "captcha_token": t1,
+        "captcha_answer": a1,
     }
     res_email = client.post("/api/auth/signup", json=dup_email_payload)
     assert res_email.status_code == 400
     assert "already registered" in res_email.json()["detail"]
 
+    t2, a2 = _solve_captcha(client)
     dup_wa_payload = {
         "name": "Marcus Twin",
         "email": "twin@phoenixlegends.gg",
-        "whatsapp": "+447700900077",  # duplicate whatsapp
+        "whatsapp": "+44 7700-900077",  # formatted duplicate phone
         "game_id": "PSN: MRashfordTwin",
         "password": "AnotherPassword123!",
+        "captcha_token": t2,
+        "captcha_answer": a2,
     }
     res_wa = client.post("/api/auth/signup", json=dup_wa_payload)
     assert res_wa.status_code == 400
@@ -165,39 +190,33 @@ def test_signup_duplicate_email_and_whatsapp_prevention(client):
 
 
 # =============================================================================
-# 2. POST /api/auth/verify-otp Tests
+# 2. POST /api/auth/verify-otp Tests (Backward compatibility)
 # =============================================================================
 
 def test_verify_otp_validates_and_marks_user_verified(client, db):
     """
-    Test 2: POST /api/auth/verify-otp accepts email and OTP.
-    Validates code against the DB and sets is_verified=True.
+    Test 2: Legacy POST /api/auth/verify-otp still works if called with an OTP record.
     """
     email = "rashford@phoenixlegends.gg"
-    otp_record = (
-        db.query(OTPVerification)
-        .filter(OTPVerification.email == email)
-        .order_by(OTPVerification.created_at.desc())
-        .first()
+    otp_record = OTPVerification(
+        email=email,
+        otp_code="654321",
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        is_used=False,
     )
-    assert otp_record is not None
-    valid_code = otp_record.otp_code
+    db.add(otp_record)
+    db.commit()
 
-    # Call verify-otp
     verify_payload = {
         "email": email,
-        "otp": valid_code,
+        "otp": "654321",
     }
     res = client.post("/api/auth/verify-otp", json=verify_payload)
     assert res.status_code == 200
     assert res.json()["is_verified"] is True
     assert "Account successfully verified" in res.json()["message"]
 
-    # Verify database state
     db.expire_all()
-    user = db.query(User).filter(User.email == email).first()
-    assert user.is_verified is True
-
     updated_otp = db.query(OTPVerification).filter(OTPVerification.id == otp_record.id).first()
     assert updated_otp.is_used is True
 

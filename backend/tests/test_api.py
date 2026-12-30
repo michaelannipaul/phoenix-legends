@@ -131,7 +131,10 @@ def test_auth_registration_and_login(client):
 
 def test_admin_rbac_and_tournament_creation(client):
     """Test role-based access control: Only Admin can create tournaments."""
-    # 1. Register an Admin user
+    # 1. Register an Admin user (with Captcha)
+    import re
+    cap = client.get("/api/auth/captcha").json()
+    cap_ans = "".join(re.findall(r">([A-Z0-9])</text>", cap["captcha_svg"]))
     admin_reg = {
         "name": "Super Admin",
         "username": "phoenix_admin",
@@ -139,16 +142,11 @@ def test_admin_rbac_and_tournament_creation(client):
         "password": "AdminSuperPass2026!",
         "game_id": "Steam: PhoenixBoss",
         "secret_role_code": "admin@phoenix_legends",
+        "captcha_token": cap["captcha_token"],
+        "captcha_answer": cap_ans,
     }
-    client.post("/api/auth/signup", json=admin_reg)
-
-    # Mark admin as OTP-verified in DB before login
-    from app.models.user import User
-    db_sess = TestingSessionLocal()
-    au = db_sess.query(User).filter(User.email == "admin@phoenixlegends.gg").first()
-    au.is_verified = True
-    db_sess.commit()
-    db_sess.close()
+    reg_admin_res = client.post("/api/auth/signup", json=admin_reg)
+    assert reg_admin_res.status_code == 201, reg_admin_res.text
 
     # Login as Admin
     admin_login = client.post(

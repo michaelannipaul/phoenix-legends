@@ -287,6 +287,11 @@ export interface LoginPayload {
   password: string;
 }
 
+export interface CaptchaChallenge {
+  captcha_token: string;
+  captcha_svg: string;
+}
+
 export interface SignupPayload {
   name: string;
   email: string;
@@ -295,6 +300,8 @@ export interface SignupPayload {
   password: string;
   secret_role_code?: string;
   role?: UserRole;
+  captcha_token?: string;
+  captcha_answer?: string;
 }
 
 export interface ChatMessage {
@@ -312,6 +319,8 @@ export interface SignupResponse {
   email: string;
   user_id: number;
   is_verified: boolean;
+  access_token?: string;
+  token_type?: string;
   user?: User;
 }
 

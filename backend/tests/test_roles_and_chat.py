@@ -58,7 +58,16 @@ def test_signup_role_assignment(client):
     db.commit()
     db.close()
 
+    from app.main import app
+    app.state.limiter._storage.reset()
+
+    import re
+    def _cap():
+        c = client.get("/api/auth/captcha").json()
+        return c["captcha_token"], "".join(re.findall(r">([A-Z0-9])</text>", c["captcha_svg"]))
+
     # 1. Admin registration
+    t1, a1 = _cap()
     admin_res = client.post(
         "/api/auth/signup",
         json={
@@ -68,11 +77,14 @@ def test_signup_role_assignment(client):
             "game_id": "PSN_ADMIN_SARAH",
             "password": "AdminPassword123!",
             "secret_role_code": "admin@phoenix_legends",
+            "captcha_token": t1,
+            "captcha_answer": a1,
         },
     )
     assert admin_res.status_code == 201
 
     # 2. Executive registration
+    t2, a2 = _cap()
     exec_res = client.post(
         "/api/auth/signup",
         json={
@@ -82,11 +94,14 @@ def test_signup_role_assignment(client):
             "game_id": "PSN_EXEC_JOHN",
             "password": "ExecPassword123!",
             "secret_role_code": "phoenix@legends_executives",
+            "captcha_token": t2,
+            "captcha_answer": a2,
         },
     )
     assert exec_res.status_code == 201
 
     # 3. Regular player with invalid code
+    t3, a3 = _cap()
     bad_code_res = client.post(
         "/api/auth/signup",
         json={
@@ -96,11 +111,14 @@ def test_signup_role_assignment(client):
             "game_id": "PSN_KYLE",
             "password": "PlayerPassword123!",
             "secret_role_code": "random_invalid_code",
+            "captcha_token": t3,
+            "captcha_answer": a3,
         },
     )
     assert bad_code_res.status_code == 201
 
     # 4. Regular player without code
+    t4, a4 = _cap()
     no_code_res = client.post(
         "/api/auth/signup",
         json={
@@ -109,6 +127,8 @@ def test_signup_role_assignment(client):
             "whatsapp": "+19876543213",
             "game_id": "PSN_MARCUS",
             "password": "PlayerPassword123!",
+            "captcha_token": t4,
+            "captcha_answer": a4,
         },
     )
     assert no_code_res.status_code == 201
@@ -141,6 +161,9 @@ def test_login_preserves_assigned_role_in_jwt(client):
     """
     Test 2: Standard login uses credentials to pull permanently assigned role from DB and mints JWT.
     """
+    from app.main import app
+    app.state.limiter._storage.reset()
+
     # Login as Executive
     exec_login = client.post(
         "/api/auth/login",

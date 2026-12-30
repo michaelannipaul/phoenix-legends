@@ -6,6 +6,7 @@ import {
   RegisterPayload,
   SignupPayload,
   SignupResponse,
+  CaptchaChallenge,
   VerifyOtpPayload,
   VerifyOtpResponse,
   Tournament,
@@ -174,7 +175,15 @@ export const authApi = {
   },
 
   /**
-   * Step 1: Register a new player account and trigger OTP dispatch.
+   * Fetch a fresh anti-bot SVG Captcha challenge.
+   */
+  async getCaptcha(): Promise<CaptchaChallenge> {
+    const response = await apiClient.get<CaptchaChallenge>("/auth/captcha");
+    return response.data;
+  },
+
+  /**
+   * Register a new player account after Captcha verification.
    */
   async signup(payload: SignupPayload): Promise<SignupResponse> {
     const response = await apiClient.post<SignupResponse>("/auth/signup", payload);

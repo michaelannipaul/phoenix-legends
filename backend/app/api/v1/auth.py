@@ -11,14 +11,19 @@ Endpoints:
   - POST /api/auth/register   : Backward-compatible registration endpoint.
 """
 
+import hashlib
+import hmac
+import re
 import secrets
+import uuid
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 
 from app.db.session import get_db
 from app.api.deps import get_current_user
@@ -34,7 +39,7 @@ from app.schemas.auth import (
 )
 from app.schemas.otp import OTPVerifyRequest, OTPVerifyResponse
 from app.core.config import settings
-from app.core.security import hash_password, verify_password, create_access_token
+from app.core.security import hash_password, verify_password, create_access_token, decode_access_token
 from app.core.email import send_otp_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -42,6 +47,132 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 # Track failed OTP verification attempts per email to prevent distributed brute-force
 _otp_failed_attempts: Dict[str, int] = {}
 MAX_OTP_ATTEMPTS = 5
+
+# Track used captcha JTIs so a single solved captcha cannot be replayed
+_used_captcha_jtis: deque = deque(maxlen=5000)
+CAPTCHA_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _hash_captcha_answer(code: str) -> str:
+    return hashlib.sha256(f"{code.strip().upper()}:{settings.SECRET_KEY}".encode("utf-8")).hexdigest()
+
+
+def _generate_captcha_svg(code: str) -> str:
+    """Render an anti-bot distorted SVG captcha with noise lines and rotated characters."""
+    width, height = 180, 56
+    colors = ["#ff7722", "#38bdf8", "#facc15", "#34d399", "#fb7185"]
+    noise_lines = []
+    for _ in range(5):
+        x1, y1 = secrets.randbelow(width), secrets.randbelow(height)
+        x2, y2 = secrets.randbelow(width), secrets.randbelow(height)
+        col = colors[secrets.randbelow(len(colors))]
+        noise_lines.append(
+            f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{col}" stroke-opacity="0.35" stroke-width="1.5"/>'
+        )
+    dots = []
+    for _ in range(18):
+        cx, cy = secrets.randbelow(width), secrets.randbelow(height)
+        dots.append(f'<circle cx="{cx}" cy="{cy}" r="1.2" fill="#94a3b8" fill-opacity="0.4"/>')
+
+    chars_svg = []
+    for idx, ch in enumerate(code):
+        x = 22 + idx * 30 + secrets.randbelow(6)
+        y = 36 + secrets.randbelow(7) - 3
+        rot = secrets.randbelow(28) - 14
+        col = colors[(idx + secrets.randbelow(len(colors))) % len(colors)]
+        chars_svg.append(
+            f'<text x="{x}" y="{y}" fill="{col}" font-family="monospace" font-size="26" '
+            f'font-weight="900" transform="rotate({rot} {x} {y})">{ch}</text>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+        f'<rect width="100%" height="100%" rx="8" fill="#0d0d14"/>'
+        f'{"".join(noise_lines)}{"".join(dots)}{"".join(chars_svg)}'
+        f'</svg>'
+    )
+
+
+def _verify_captcha_challenge(captcha_token: Optional[str], captcha_answer: Optional[str]) -> None:
+    if not captcha_token or not captcha_answer or not captcha_answer.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please complete the Captcha verification code.",
+        )
+    payload = decode_access_token(captcha_token)
+    if not payload or payload.get("purpose") != "signup_captcha":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Captcha expired or invalid. Please refresh the Captcha and try again.",
+        )
+    jti = payload.get("jti")
+    if not jti or jti in _used_captcha_jtis:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Captcha has already been used. Please refresh the Captcha.",
+        )
+    expected_hash = payload.get("ans_hash", "")
+    provided_hash = _hash_captcha_answer(captcha_answer)
+    if not hmac.compare_digest(expected_hash, provided_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Incorrect Captcha code. Please try again.",
+        )
+    _used_captcha_jtis.append(jti)
+
+
+def _normalize_phone_variants(raw_phone: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Return (cleaned_phone, last_10_digits_or_none) for strict duplicate phone checks."""
+    if not raw_phone or not raw_phone.strip():
+        return None, None
+    cleaned = re.sub(r"[\s\-().]", "", raw_phone.strip())
+    digits_only = re.sub(r"\D", "", cleaned)
+    tail10 = digits_only[-10:] if len(digits_only) >= 10 else None
+    return cleaned, tail10
+
+
+def _check_duplicate_email_and_phone(db: Session, email: str, raw_phone: Optional[str]) -> tuple[str, Optional[str]]:
+    clean_email = email.strip().lower()
+    if db.query(User).filter(func.lower(User.email) == clean_email).first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Email '{clean_email}' is already registered.",
+        )
+
+    cleaned_phone, tail10 = _normalize_phone_variants(raw_phone)
+    if cleaned_phone:
+        existing_users_with_phone = db.query(User.whatsapp_number).filter(User.whatsapp_number.isnot(None)).all()
+        for (existing_raw,) in existing_users_with_phone:
+            ex_clean, ex_tail10 = _normalize_phone_variants(existing_raw)
+            if ex_clean == cleaned_phone or (tail10 and ex_tail10 and ex_tail10 == tail10):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Phone / WhatsApp number '{raw_phone.strip()}' is already registered.",
+                )
+    return clean_email, cleaned_phone
+
+
+@router.get(
+    "/captcha",
+    summary="Generate a human-verification SVG Captcha challenge",
+)
+@limiter.limit("30/minute")
+def get_signup_captcha(request: Request):
+    code = "".join(secrets.choice(CAPTCHA_CHARS) for _ in range(5))
+    jti = str(uuid.uuid4())
+    token = create_access_token(
+        subject="captcha",
+        expires_delta=timedelta(minutes=5),
+        claims={
+            "purpose": "signup_captcha",
+            "jti": jti,
+            "ans_hash": _hash_captcha_answer(code),
+        },
+    )
+    return {
+        "captcha_token": token,
+        "captcha_svg": _generate_captcha_svg(code),
+    }
 
 
 def mock_send_otp_email(email: str, otp_code: str, name: Optional[str] = None) -> None:
@@ -55,46 +186,34 @@ def mock_send_otp_email(email: str, otp_code: str, name: Optional[str] = None) -
     "/signup",
     response_model=SignupResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="User Registration with OTP Dispatch",
+    summary="Human-Verified User Registration (Captcha)",
     description=(
-        "Accepts Name, Email, WhatsApp, Game ID, and Password. "
-        "Hashes the password, saves user as is_verified=False, generates a 6-digit OTP, "
-        "stores it in the database, and dispatches an HTML verification email in background."
+        "Verifies the Captcha challenge, enforces strict email & phone uniqueness, "
+        "creates an active verified account, and returns a signed JWT immediately."
     ),
 )
 @limiter.limit("10/minute")
 def signup(
     request: Request,
     payload: SignupRequest,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> SignupResponse:
     """
-    Handles player/admin signup, creates user record with unverified status,
-    and issues a 6-digit OTP stored in the database.
+    Handles player/staff signup with anti-bot Captcha verification and strict
+    duplicate email/phone prevention. No email OTP required.
     """
-    # 1. Ensure email is not already registered
-    existing_email = db.query(User).filter(User.email == payload.email).first()
-    if existing_email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Email '{payload.email}' is already registered.",
-        )
+    # 0. Verify anti-bot Captcha challenge
+    _verify_captcha_challenge(payload.captcha_token, payload.captcha_answer)
 
-    # 2. Ensure WhatsApp number is unique (if provided)
-    wa_number = payload.resolved_whatsapp
-    if wa_number:
-        existing_wa = db.query(User).filter(User.whatsapp_number == wa_number).first()
-        if existing_wa:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"WhatsApp number '{wa_number}' is already registered.",
-            )
+    # 1 & 2. Enforce strict case-insensitive email & normalized phone uniqueness
+    clean_email, cleaned_phone = _check_duplicate_email_and_phone(
+        db, payload.email, payload.resolved_whatsapp
+    )
 
     # 3. Derive username handle if not explicitly provided
     if payload.username:
-        base_username = payload.username
-        existing_username = db.query(User).filter(User.username == base_username).first()
+        base_username = payload.username.strip()
+        existing_username = db.query(User).filter(func.lower(User.username) == base_username.lower()).first()
         if existing_username:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -102,11 +221,9 @@ def signup(
             )
         resolved_username = base_username
     else:
-        # Create a handle from email prefix
-        base_prefix = payload.email.split("@")[0].replace(".", "_")
+        base_prefix = clean_email.split("@")[0].replace(".", "_")
         resolved_username = base_prefix
-        # If collision exists, append unique suffix
-        if db.query(User).filter(User.username == resolved_username).first():
+        if db.query(User).filter(func.lower(User.username) == resolved_username.lower()).first():
             resolved_username = f"{base_prefix}_{secrets.randbelow(9000) + 1000}"
 
     # 4. Hash password
@@ -123,16 +240,16 @@ def signup(
         else:
             assigned_role = UserRole.PLAYER
 
-    # 6. Save User with is_verified=False
+    # 6. Save User as verified & active immediately
     new_user = User(
-        name=payload.name,
+        name=payload.name.strip(),
         username=resolved_username,
-        email=payload.email,
-        whatsapp_number=wa_number,
+        email=clean_email,
+        whatsapp_number=cleaned_phone,
         game_id=payload.resolved_game_id,
         hashed_password=hashed_pwd,
         role=assigned_role,
-        is_verified=False,
+        is_verified=True,
         is_active=True,
     )
     db.add(new_user)
@@ -146,33 +263,25 @@ def signup(
         )
     db.refresh(new_user)
 
-    # 6. Generate 6-digit OTP code
-    otp_code = f"{secrets.randbelow(900000) + 100000}"
-
-    # 7. Save OTP to DB with 10-minute expiry
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    otp_record = OTPVerification(
-        email=new_user.email,
-        otp_code=otp_code,
-        expires_at=expires_at,
-        is_used=False,
-    )
-    db.add(otp_record)
-    db.commit()
-
-    # 8. Dispatch real verification email in the background via Gmail SMTP
-    background_tasks.add_task(
-        send_otp_email,
-        recipient_email=new_user.email,
-        otp_code=otp_code,
-        recipient_name=new_user.name,
+    role_str = new_user.role.value if hasattr(new_user.role, "value") else str(new_user.role)
+    access_token = create_access_token(
+        subject=new_user.id,
+        claims={
+            "id": new_user.id,
+            "role": role_str,
+            "username": new_user.username,
+            "email": new_user.email,
+            "is_verified": True,
+        },
     )
 
     return SignupResponse(
-        message="User registered successfully. An OTP verification code has been sent to your email.",
+        message="Account verified and created successfully! Welcome to Phoenix Legends.",
         email=new_user.email,
         user_id=new_user.id,
-        is_verified=new_user.is_verified,
+        is_verified=True,
+        access_token=access_token,
+        token_type="bearer",
         user=UserResponse.model_validate(new_user),
     )
 
@@ -311,17 +420,27 @@ async def login_user(
 
     # Step 1 & 2: Offload synchronous DB lookup and CPU-bound bcrypt check to threadpool
     def _authenticate_sync() -> Optional[User]:
+        id_clean = identifier.strip()
+        id_lower = id_clean.lower()
+        norm_phone, tail10 = _normalize_phone_variants(id_clean)
         found = (
             db.query(User)
             .filter(
                 or_(
-                    User.email == identifier,
-                    User.whatsapp_number == identifier,
-                    User.username == identifier,
+                    func.lower(User.email) == id_lower,
+                    User.whatsapp_number == id_clean,
+                    User.whatsapp_number == norm_phone,
+                    User.username == id_clean,
                 )
             )
             .first()
         )
+        if not found and tail10:
+            for candidate in db.query(User).filter(User.whatsapp_number.isnot(None)).all():
+                _, cand_tail = _normalize_phone_variants(candidate.whatsapp_number)
+                if cand_tail and cand_tail == tail10:
+                    found = candidate
+                    break
         if not found or not verify_password(password, found.hashed_password):
             return None
         return found
@@ -340,13 +459,6 @@ async def login_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Account is disabled. Please contact support.",
-        )
-
-    # ---> NEW VERIFICATION CHECK HERE <---
-    if not user.is_verified:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account not verified. Please verify your email/identity."
         )
 
     # Step 4: Mint JWT access token containing 'id' and 'role' claims
@@ -388,33 +500,18 @@ def register_user(
     """
     # Check username
     if payload.username:
-        existing_username = db.query(User).filter(User.username == payload.username).first()
+        existing_username = db.query(User).filter(func.lower(User.username) == payload.username.strip().lower()).first()
         if existing_username:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Username '{payload.username}' is already in use.",
             )
 
-    # Check email
-    existing_email = db.query(User).filter(User.email == payload.email).first()
-    if existing_email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Email '{payload.email}' is already registered.",
-        )
-
-    # Check WhatsApp
-    if payload.whatsapp_number:
-        existing_whatsapp = db.query(User).filter(User.whatsapp_number == payload.whatsapp_number).first()
-        if existing_whatsapp:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"WhatsApp number '{payload.whatsapp_number}' is already registered.",
-            )
+    clean_email, cleaned_phone = _check_duplicate_email_and_phone(db, payload.email, payload.whatsapp_number)
 
     hashed_pwd = hash_password(payload.password)
-    user_name = payload.name or payload.username or payload.email.split("@")[0]
-    user_handle = payload.username or payload.name or payload.email.split("@")[0]
+    user_name = payload.name or payload.username or clean_email.split("@")[0]
+    user_handle = payload.username or payload.name or clean_email.split("@")[0]
 
     # Hardcode role assignment strictly to PLAYER to prevent privilege escalation
     assigned_role = UserRole.PLAYER
@@ -422,12 +519,12 @@ def register_user(
     new_user = User(
         name=user_name,
         username=user_handle,
-        email=payload.email,
-        whatsapp_number=payload.whatsapp_number,
+        email=clean_email,
+        whatsapp_number=cleaned_phone,
         hashed_password=hashed_pwd,
         game_id=payload.game_id,
         role=assigned_role,
-        is_verified=False,
+        is_verified=True,
         is_active=True,
     )
 
@@ -441,26 +538,6 @@ def register_user(
             detail="Email, username, or WhatsApp number is already registered.",
         )
     db.refresh(new_user)
-
-    # Generate and store OTP
-    otp_code = f"{secrets.randbelow(900000) + 100000}"
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    otp_record = OTPVerification(
-        email=new_user.email,
-        otp_code=otp_code,
-        expires_at=expires_at,
-        is_used=False,
-    )
-    db.add(otp_record)
-    db.commit()
-
-    # Dispatch email via FastAPI BackgroundTasks (non-blocking)
-    background_tasks.add_task(
-        send_otp_email,
-        recipient_email=new_user.email,
-        otp_code=otp_code,
-        recipient_name=new_user.name,
-    )
 
     return new_user
 

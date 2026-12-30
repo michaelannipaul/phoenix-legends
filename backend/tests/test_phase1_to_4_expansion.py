@@ -98,7 +98,13 @@ def create_test_user(db, email, role=UserRole.PLAYER, username=None):
 
 def test_admin_and_exec_secret_key_from_env(client, db_session):
     """Verifies that secret registration codes work dynamically from settings."""
+    import re
+    def _cap():
+        c = client.get("/api/auth/captcha").json()
+        return c["captcha_token"], "".join(re.findall(r">([A-Z0-9])</text>", c["captcha_svg"]))
+
     # Test Admin Signup with secret code
+    t1, a1 = _cap()
     res_admin = client.post(
         "/api/auth/signup",
         json={
@@ -108,6 +114,8 @@ def test_admin_and_exec_secret_key_from_env(client, db_session):
             "game_id": "ADMIN_01",
             "whatsapp": "+19998887771",
             "secret_role_code": settings.ADMIN_SECRET_KEY,
+            "captcha_token": t1,
+            "captcha_answer": a1,
         },
     )
     assert res_admin.status_code == 201
@@ -115,6 +123,7 @@ def test_admin_and_exec_secret_key_from_env(client, db_session):
     assert admin_user.role == UserRole.ADMIN
 
     # Test Executive Signup with secret code
+    t2, a2 = _cap()
     res_exec = client.post(
         "/api/auth/signup",
         json={
@@ -124,6 +133,8 @@ def test_admin_and_exec_secret_key_from_env(client, db_session):
             "game_id": "EXEC_01",
             "whatsapp": "+19998887772",
             "secret_role_code": settings.EXEC_SECRET_KEY,
+            "captcha_token": t2,
+            "captcha_answer": a2,
         },
     )
     assert res_exec.status_code == 201
