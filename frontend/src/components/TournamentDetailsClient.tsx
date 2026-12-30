@@ -72,6 +72,7 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
   const [fixtures, setFixtures] = useState<MatchFixture[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [myReg, setMyReg] = useState<Registration | null>(null);
   const [stats, setStats] = useState<TournamentStats | null>(null);
 
   // Modal states
@@ -107,13 +108,14 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
   const fetchAllData = useCallback(async () => {
     setLoading(true);
     try {
-      const [tData, standData, fixData, annData, regData, statsData] = await Promise.all([
+      const [tData, standData, fixData, annData, regData, statsData, myRegsData] = await Promise.all([
         tournamentApi.getById(tournamentId),
         matchApi.getStandings(tournamentId).catch(() => null),
         matchApi.getFixtures(tournamentId).catch(() => []),
         announcementApi.getAll(tournamentId).catch(() => []),
         tournamentApi.getRegistrations(tournamentId).catch(() => []),
         matchApi.getStats(tournamentId).catch(() => null),
+        isAuthenticated ? tournamentApi.getMyRegistrations().catch(() => []) : Promise.resolve([]),
       ]);
 
       setTournament(tData);
@@ -122,12 +124,13 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
       setAnnouncements(annData);
       setRegistrations(regData);
       setStats(statsData);
+      setMyReg(myRegsData.find((r) => r.tournament_id === tournamentId) || null);
     } catch {
       setErrorMsg("Failed to load tournament data. Please verify connection.");
     } finally {
       setLoading(false);
     }
-  }, [tournamentId]);
+  }, [tournamentId, isAuthenticated]);
 
   useEffect(() => {
     fetchAllData();
@@ -209,7 +212,11 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
   const filteredFixtures =
     selectedStage === "all" ? fixtures : fixtures.filter((f) => f.stage === selectedStage);
 
-  const isUserRegistered = registrations.some((r) => r.user_id === user?.id);
+  const isUserRegistered =
+    registrations.some((r) => r.user_id === user?.id) ||
+    Boolean(myReg && ["free", "completed", "paid"].includes((myReg.payment_status || "").toLowerCase()));
+  const isPaymentPending = Boolean(myReg && (myReg.payment_status || "").toLowerCase() === "pending");
+  const isPaymentRejected = Boolean(myReg && (myReg.payment_status || "").toLowerCase() === "failed");
   const normalizedStatus = (tournament?.status || "UPCOMING").toUpperCase();
 
   if (loading && !tournament) {
@@ -458,6 +465,16 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
               <div className="px-4 py-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-2 text-emerald-400 text-xs font-bold font-display uppercase tracking-wider">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span>You are Registered</span>
+              </div>
+            ) : isPaymentPending ? (
+              <div className="px-4 py-3 rounded-xl bg-amber-950/40 border border-amber-500/40 flex items-center gap-2 text-amber-300 text-xs font-bold font-display uppercase tracking-wider">
+                <AlertCircle className="w-4 h-4 text-amber-400" />
+                <span>Payment Pending Admin Verification</span>
+              </div>
+            ) : isPaymentRejected ? (
+              <div className="px-4 py-3 rounded-xl bg-red-950/40 border border-red-500/40 flex items-center gap-2 text-red-300 text-xs font-bold font-display uppercase tracking-wider">
+                <AlertCircle className="w-4 h-4 text-red-400" />
+                <span>Payment Rejected — Contact Admin</span>
               </div>
             ) : normalizedStatus === "UPCOMING" ? (
               <button

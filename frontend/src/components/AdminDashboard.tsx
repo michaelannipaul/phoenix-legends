@@ -64,6 +64,8 @@ import {
 import { RosterDocumentModal } from "@/components/RosterDocumentModal";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import AdminPaymentQrManager from "@/components/AdminPaymentQrManager";
+import PaymentScreenshotReviewModal from "@/components/PaymentScreenshotReviewModal";
 
 export const AdminDashboard: React.FC = () => {
   const router = useRouter();
@@ -170,6 +172,7 @@ export const AdminDashboard: React.FC = () => {
   const [tourneyCustomFields, setTourneyCustomFields] = useState<RegistrationCustomField[]>([]);
   const [showFormPreview, setShowFormPreview] = useState<boolean>(false);
   const [selectedAuctionTourney, setSelectedAuctionTourney] = useState<Tournament | null>(null);
+  const [reviewingPaymentReg, setReviewingPaymentReg] = useState<Registration | null>(null);
 
   // Phase 3: Official Match Result & Events Modal
   const [isOfficialModalOpen, setIsOfficialModalOpen] = useState<boolean>(false);
@@ -2803,6 +2806,9 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          {/* Payment QR Configuration Card */}
+          <AdminPaymentQrManager />
+
           {/* Master Table of Competitors */}
           <div className="rounded-2xl border border-[#262630] bg-black/40 backdrop-blur-md overflow-hidden shadow-xl">
             {loadingAllRegistrations ? (
@@ -2831,7 +2837,7 @@ export const AdminDashboard: React.FC = () => {
                       <th className="px-4 py-3">WhatsApp / Contact</th>
                       <th className="px-4 py-3">Tournament</th>
                       <th className="px-4 py-3 text-center">Readiness</th>
-                      <th className="px-4 py-3">Razorpay IDs</th>
+                      <th className="px-4 py-3">QR Payment &amp; Proof</th>
                       <th className="px-4 py-3">Enrolled At</th>
                       <th className="px-4 py-3 text-center">Actions</th>
                     </tr>
@@ -2932,21 +2938,38 @@ export const AdminDashboard: React.FC = () => {
                             )}
                           </td>
 
-                          {/* Razorpay Transaction IDs */}
+                          {/* QR Payment Status & Screenshot Review */}
                           <td className="px-4 py-3">
-                            {r.razorpay_payment_id || r.razorpay_order_id ? (
-                              <div className="space-y-0.5">
-                                <div className="font-mono text-[10px] text-emerald-400 font-bold truncate max-w-[150px]" title={`Payment ID: ${r.razorpay_payment_id || "N/A"}`}>
-                                  Pay: {r.razorpay_payment_id || "—"}
-                                </div>
-                                <div className="font-mono text-[10px] text-neutral-400 truncate max-w-[150px]" title={`Order ID: ${r.razorpay_order_id || "N/A"}`}>
-                                  Ord: {r.razorpay_order_id || "—"}
-                                </div>
-                              </div>
+                            {r.payment_status === "free" ? (
+                              <span className="font-mono text-[10px] text-neutral-500">FREE ENTRY</span>
                             ) : (
-                              <span className="font-mono text-[10px] text-neutral-500">
-                                {r.payment_status === "free" ? "FREE ENTRY" : "—"}
-                              </span>
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                      r.payment_status === "completed" || r.payment_status === "paid"
+                                        ? "bg-emerald-950 text-emerald-400 border border-emerald-500/40"
+                                        : r.payment_status === "failed"
+                                        ? "bg-red-950 text-red-400 border border-red-500/40"
+                                        : "bg-amber-950 text-amber-300 border border-amber-500/40"
+                                    }`}
+                                  >
+                                    {r.payment_status}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReviewingPaymentReg(r)}
+                                    className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold uppercase cursor-pointer"
+                                  >
+                                    Verify Proof
+                                  </button>
+                                </div>
+                                {r.payment_reference && (
+                                  <div className="font-mono text-[10px] text-neutral-400 truncate max-w-[160px]">
+                                    UTR: {r.payment_reference}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </td>
 
@@ -3299,6 +3322,22 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* QR Payment Screenshot Review Modal */}
+      <PaymentScreenshotReviewModal
+        registrationId={reviewingPaymentReg?.id || null}
+        playerName={reviewingPaymentReg?.player_name || reviewingPaymentReg?.display_player_name || undefined}
+        tournamentTitle={reviewingPaymentReg?.tournament?.title}
+        paymentReference={reviewingPaymentReg?.payment_reference}
+        paymentStatus={reviewingPaymentReg?.payment_status}
+        onClose={() => setReviewingPaymentReg(null)}
+        onVerified={() => {
+          setSuccessMsg("Payment verification updated!");
+          const tourneyFilterId =
+            regTournamentFilter !== "all" ? Number(regTournamentFilter) : undefined;
+          fetchAllRegistrations(tourneyFilterId, regSearchQuery);
+        }}
+      />
 
       {/* Official Roster Document Modal (Printable / PDF / CSV) */}
       <RosterDocumentModal

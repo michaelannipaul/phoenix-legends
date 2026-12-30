@@ -36,6 +36,8 @@ import {
   Award,
 } from 'lucide-react';
 import { Tournament, StaffMember, StaffOverviewResponse } from '@/types';
+import AdminPaymentQrManager from '@/components/AdminPaymentQrManager';
+import PaymentScreenshotReviewModal from '@/components/PaymentScreenshotReviewModal';
 
 interface BossRegistration {
   id: number;
@@ -43,14 +45,17 @@ interface BossRegistration {
   tournament_id: number;
   tournament_title: string;
   game_type: string;
+  entry_fee?: number;
   player_name: string;
   email: string;
   phone: string;
   game_id: string;
   game_name: string;
   payment_status: string;
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
+  payment_reference?: string | null;
+  has_payment_screenshot?: boolean;
+  payment_screenshot_url?: string | null;
+  payment_admin_note?: string | null;
   is_confirmed: boolean;
   is_deleted?: boolean;
   registration_date: string | null;
@@ -58,6 +63,7 @@ interface BossRegistration {
 
 export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
   const [activeTab, setActiveTab] = useState<'staff' | 'users' | 'tournaments' | 'registrations'>('staff');
+  const [reviewingReg, setReviewingReg] = useState<BossRegistration | null>(null);
   const [staffData, setStaffData] = useState<StaffOverviewResponse>({
     admins: [],
     executives: [],
@@ -326,7 +332,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
             </h3>
           </div>
           <p className="text-xs text-neutral-400 mt-1 print:text-neutral-600">
-            Super Administrator Command Hub • Full Database Control &amp; Razorpay Audit
+            Super Administrator Command Hub • Full Database Control &amp; QR Payment Verification
           </p>
         </div>
 
@@ -405,7 +411,7 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
           }`}
         >
           <CreditCard className="h-4 w-4" />
-          <span>Razorpay Ledger ({registrations.length})</span>
+          <span>Payment Verification ({registrations.length})</span>
         </button>
       </div>
 
@@ -1080,91 +1086,118 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
         </div>
       )}
 
-      {/* TAB 3: REGISTRATIONS LEDGER & RAZORPAY IDS */}
+      {/* TAB 3: QR PAYMENT SETTINGS & REGISTRATIONS VERIFICATION LEDGER */}
       {activeTab === 'registrations' && (
-        <div className="overflow-x-auto rounded-xl border border-neutral-800 bg-neutral-900/50">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-neutral-900 border-b border-neutral-800 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-              <tr>
-                <th className="px-4 py-3 text-center">#</th>
-                <th className="px-4 py-3">Player / Gamer Tag</th>
-                <th className="px-4 py-3">Tournament</th>
-                <th className="px-4 py-3">Payment Status</th>
-                <th className="px-4 py-3">Razorpay Order ID</th>
-                <th className="px-4 py-3">Razorpay Payment ID</th>
-                <th className="px-4 py-3">Enrolled At</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-800/70">
-              {registrations.length === 0 ? (
+        <div className="space-y-6">
+          <AdminPaymentQrManager />
+
+          <div className="overflow-x-auto rounded-xl border border-neutral-800 bg-neutral-900/50">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-neutral-900 border-b border-neutral-800 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
-                    No player registrations found in database.
-                  </td>
+                  <th className="px-4 py-3 text-center">#</th>
+                  <th className="px-4 py-3">Player / Gamer Tag</th>
+                  <th className="px-4 py-3">Tournament</th>
+                  <th className="px-4 py-3">Payment Status</th>
+                  <th className="px-4 py-3">UTR / Reference</th>
+                  <th className="px-4 py-3">Screenshot &amp; Verify</th>
+                  <th className="px-4 py-3">Enrolled At</th>
                 </tr>
-              ) : (
-                registrations.map((r, idx) => (
-                  <tr key={r.id} className="hover:bg-neutral-900/80 transition-colors print:break-inside-avoid print:text-black print:border-b-neutral-300">
-                    <td className="px-4 py-3 text-center font-mono text-neutral-500 print:text-black">{idx + 1}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-bold text-white print:text-black">{r.player_name}</div>
-                      <div className="text-[11px] text-neutral-400 print:text-neutral-700">{r.email}</div>
-                      <div className="text-[10px] font-mono text-cyan-400 print:text-neutral-800">{r.game_id}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-neutral-200 line-clamp-1 print:text-black">{r.tournament_title}</div>
-                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 print:border print:border-neutral-300 print:text-black print:bg-white">
-                        {r.game_type}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider print:border print:border-neutral-300 print:bg-white print:text-black ${
-                            r.payment_status.toLowerCase() === 'paid' || r.payment_status.toLowerCase() === 'completed'
-                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40'
-                              : r.payment_status.toLowerCase() === 'free'
-                              ? 'bg-blue-950 text-blue-400 border border-blue-500/40'
-                              : 'bg-amber-950 text-amber-400 border border-amber-500/40'
-                          }`}
-                        >
-                          {r.payment_status}
-                        </span>
-                        {r.is_deleted && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-600/50 print:text-black">
-                            Archived
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    {/* Razorpay Order ID */}
-                    <td className="px-4 py-3 font-mono text-neutral-300 print:text-black">
-                      {r.razorpay_order_id && r.razorpay_order_id !== '—' ? (
-                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-amber-300 border border-neutral-700 print:border-none print:bg-transparent print:text-black">
-                          {r.razorpay_order_id}
-                        </span>
-                      ) : (
-                        <span className="text-neutral-500 print:text-neutral-400">—</span>
-                      )}
-                    </td>
-                    {/* Razorpay Payment ID */}
-                    <td className="px-4 py-3 font-mono text-neutral-300 print:text-black">
-                      {r.razorpay_payment_id && r.razorpay_payment_id !== '—' ? (
-                        <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-emerald-300 border border-neutral-700 print:border-none print:bg-transparent print:text-black">
-                          {r.razorpay_payment_id}
-                        </span>
-                      ) : (
-                        <span className="text-neutral-500 print:text-neutral-400">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-neutral-400 whitespace-nowrap print:text-black">
-                      {r.registration_date ? new Date(r.registration_date).toLocaleDateString() : 'N/A'}
+              </thead>
+              <tbody className="divide-y divide-neutral-800/70">
+                {registrations.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
+                      No player registrations found in database.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  registrations.map((r, idx) => (
+                    <tr key={r.id} className="hover:bg-neutral-900/80 transition-colors print:break-inside-avoid print:text-black print:border-b-neutral-300">
+                      <td className="px-4 py-3 text-center font-mono text-neutral-500 print:text-black">{idx + 1}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-white print:text-black">{r.player_name}</div>
+                        <div className="text-[11px] text-neutral-400 print:text-neutral-700">{r.email}</div>
+                        <div className="text-[10px] font-mono text-cyan-400 print:text-neutral-800">{r.game_id}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-neutral-200 line-clamp-1 print:text-black">{r.tournament_title}</div>
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 print:border print:border-neutral-300 print:text-black print:bg-white">
+                          {r.game_type}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider print:border print:border-neutral-300 print:bg-white print:text-black ${
+                              r.payment_status.toLowerCase() === 'paid' || r.payment_status.toLowerCase() === 'completed'
+                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40'
+                                : r.payment_status.toLowerCase() === 'free'
+                                ? 'bg-blue-950 text-blue-400 border border-blue-500/40'
+                                : r.payment_status.toLowerCase() === 'failed'
+                                ? 'bg-red-950 text-red-400 border border-red-500/40'
+                                : 'bg-amber-950 text-amber-400 border border-amber-500/40'
+                            }`}
+                          >
+                            {r.payment_status}
+                          </span>
+                          {r.is_deleted && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-600/50 print:text-black">
+                              Archived
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      {/* UTR / Payment Reference */}
+                      <td className="px-4 py-3 font-mono text-neutral-300 print:text-black">
+                        {r.payment_reference && r.payment_reference !== '—' ? (
+                          <span className="bg-neutral-800 px-2 py-0.5 rounded text-[11px] text-cyan-300 border border-neutral-700 print:border-none print:bg-transparent print:text-black">
+                            {r.payment_reference}
+                          </span>
+                        ) : (
+                          <span className="text-neutral-500 print:text-neutral-400">—</span>
+                        )}
+                      </td>
+                      {/* Screenshot & Verify */}
+                      <td className="px-4 py-3">
+                        {r.payment_status.toLowerCase() === 'free' ? (
+                          <span className="text-neutral-500 text-[11px]">Free Entry</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setReviewingReg(r)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                              r.payment_status.toLowerCase() === 'pending'
+                                ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40'
+                                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700'
+                            }`}
+                          >
+                            {r.has_payment_screenshot ? 'Review Proof' : 'Verify / Action'}
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-neutral-400 whitespace-nowrap print:text-black">
+                        {r.registration_date ? new Date(r.registration_date).toLocaleDateString() : 'N/A'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <PaymentScreenshotReviewModal
+            registrationId={reviewingReg?.id || null}
+            playerName={reviewingReg?.player_name}
+            tournamentTitle={reviewingReg?.tournament_title}
+            paymentReference={reviewingReg?.payment_reference}
+            paymentStatus={reviewingReg?.payment_status}
+            onClose={() => setReviewingReg(null)}
+            onVerified={() => {
+              setActionNotice('Payment verification updated successfully!');
+              loadInitialData();
+            }}
+          />
         </div>
       )}
 

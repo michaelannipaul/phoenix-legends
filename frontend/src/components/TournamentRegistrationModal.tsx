@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, formatErrorMessage } from "@/lib/apiClient";
+import { tournamentApi, paymentApi, formatErrorMessage } from "@/lib/apiClient";
+import QRPaymentSection from "@/components/QRPaymentSection";
 import {
   X,
   Trophy,
@@ -65,6 +66,10 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
 
   // Dynamic Custom Questionnaire / Stat Responses
   const [customResponses, setCustomResponses] = useState<Record<string, any>>({});
+
+  // QR Payment Screenshot & UTR
+  const [paymentScreenshotFile, setPaymentScreenshotFile] = useState<File | null>(null);
+  const [paymentReference, setPaymentReference] = useState<string>("");
 
   // 25-Man Squad Builder state
   const [squadName, setSquadName] = useState("");
@@ -220,6 +225,10 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       }
     }
 
+    if ((tournament.entry_fee || 0) > 0 && !paymentScreenshotFile) {
+      errors.paymentScreenshot = "Please upload your payment screenshot before submitting.";
+    }
+
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -244,6 +253,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       team_name: isCoop ? teamName.trim() : undefined,
       teammates: isCoop ? teammates : undefined,
       custom_responses: Object.keys(customResponses).length > 0 ? customResponses : undefined,
+      payment_reference: (tournament.entry_fee || 0) > 0 ? (paymentReference.trim() || undefined) : undefined,
       ...(tournament.requires_squad_registration && !isAuction ? {
         squad_name: squadName.trim() || `${name.trim()}'s Squad`,
         squad_players: squadPlayers,
@@ -251,7 +261,10 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     };
 
     try {
-      await tournamentApi.register(tournament.id, payload);
+      const reg = await tournamentApi.register(tournament.id, payload);
+      if ((tournament.entry_fee || 0) > 0 && paymentScreenshotFile && reg?.id) {
+        await paymentApi.uploadPaymentScreenshot(reg.id, paymentScreenshotFile, paymentReference);
+      }
       onSuccess(tournament.id);
       onClose();
     } catch (err: unknown) {
@@ -973,6 +986,27 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
                 <p className="text-[11px] text-red-400 font-medium">{validationErrors.squad}</p>
               )}
             </div>
+          )}
+
+          {/* QR Payment & Screenshot Upload for Paid Tournaments */}
+          {(tournament.entry_fee || 0) > 0 && (
+            <QRPaymentSection
+              entryFee={tournament.entry_fee}
+              screenshotFile={paymentScreenshotFile}
+              onScreenshotChange={(file) => {
+                setPaymentScreenshotFile(file);
+                if (file && validationErrors.paymentScreenshot) {
+                  setValidationErrors((prev) => {
+                    const copy = { ...prev };
+                    delete copy.paymentScreenshot;
+                    return copy;
+                  });
+                }
+              }}
+              paymentReference={paymentReference}
+              onPaymentReferenceChange={setPaymentReference}
+              error={validationErrors.paymentScreenshot}
+            />
           )}
 
           {/* Mandatory Checkbox: "I confirm that I am able to play" */}

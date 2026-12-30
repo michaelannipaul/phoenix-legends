@@ -11,9 +11,9 @@ Payment Statuses:
 """
 
 import enum
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, ForeignKey, UniqueConstraint, JSON
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum, ForeignKey, UniqueConstraint, JSON, LargeBinary
 from sqlalchemy.sql import func
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, deferred
 from app.db.session import Base
 
 
@@ -115,20 +115,48 @@ class Registration(Base):
         doc="Key-value mapping of answers to dynamic custom registration fields",
     )
 
-    # Razorpay Transaction Tracking (Unique strings for payment ledger verification)
+    # Legacy Razorpay columns (kept nullable for DB compatibility; unused)
     razorpay_order_id = Column(
         String(100),
         nullable=True,
         unique=True,
         index=True,
-        doc="Razorpay Order ID associated with this registration payment",
+        doc="Deprecated legacy order ID",
     )
     razorpay_payment_id = Column(
         String(100),
         nullable=True,
         unique=True,
         index=True,
-        doc="Razorpay Payment ID associated with this registration payment",
+        doc="Deprecated legacy payment ID",
+    )
+    # QR / Screenshot Payment Verification Fields
+    payment_reference = Column(
+        String(120),
+        nullable=True,
+        doc="Optional UTR / UPI transaction reference submitted by player",
+    )
+    payment_screenshot_data = deferred(
+        Column(
+            LargeBinary,
+            nullable=True,
+            doc="Uploaded payment screenshot image bytes",
+        )
+    )
+    payment_screenshot_mime = Column(
+        String(50),
+        nullable=True,
+        doc="MIME type of uploaded payment screenshot",
+    )
+    payment_verified_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Timestamp when admin approved/verified the payment",
+    )
+    payment_admin_note = Column(
+        String(300),
+        nullable=True,
+        doc="Optional admin verification or rejection note",
     )
     is_deleted = Column(
         Boolean,

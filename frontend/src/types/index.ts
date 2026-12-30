@@ -32,7 +32,15 @@ export type TournamentStatus =
   | "ongoing"
   | "completed"
   | "archived";
-export type PaymentStatus = "free" | "pending" | "completed" | "refunded";
+export type PaymentStatus = "free" | "pending" | "completed" | "paid" | "failed" | "refunded";
+
+export interface PaymentQRInfo {
+  has_qr: boolean;
+  qr_image_url?: string | null;
+  recipient_name?: string | null;
+  upi_id?: string | null;
+  instructions?: string | null;
+}
 export type UserRole = "player" | "executive" | "admin";
 export type TournamentFormat = "Round Robin" | "Group Stage" | "Knockout";
 export type KnockoutFormat = "SINGLE_MATCH" | "HOME_AWAY";
@@ -104,8 +112,12 @@ export interface Registration {
   team_name?: string | null;
   teammates?: Array<Record<string, any>> | null;
   custom_responses?: Record<string, any> | null;
-  razorpay_order_id?: string | null;
-  razorpay_payment_id?: string | null;
+  payment_reference?: string | null;
+  has_payment_screenshot?: boolean;
+  payment_screenshot_url?: string | null;
+  payment_screenshot_mime?: string | null;
+  payment_verified_at?: string | null;
+  payment_admin_note?: string | null;
   display_player_name?: string | null;
   display_game_id?: string | null;
   display_game_name?: string | null;
@@ -188,8 +200,12 @@ export interface AuctionPlayer {
   team_name?: string | null;
   teammates?: Array<Record<string, any>> | null;
   custom_responses?: Record<string, any> | null;
-  razorpay_order_id?: string | null;
-  razorpay_payment_id?: string | null;
+  payment_reference?: string | null;
+  has_payment_screenshot?: boolean;
+  payment_screenshot_url?: string | null;
+  payment_screenshot_mime?: string | null;
+  payment_verified_at?: string | null;
+  payment_admin_note?: string | null;
 }
 
 export interface SoldPlayerItem {
@@ -531,8 +547,12 @@ export interface TournamentOneClickRegisterPayload {
   team_name?: string | null;
   teammates?: Array<Record<string, any>> | null;
   custom_responses?: Record<string, any> | null;
-  razorpay_order_id?: string | null;
-  razorpay_payment_id?: string | null;
+  payment_reference?: string | null;
+  has_payment_screenshot?: boolean;
+  payment_screenshot_url?: string | null;
+  payment_screenshot_mime?: string | null;
+  payment_verified_at?: string | null;
+  payment_admin_note?: string | null;
 }
 
 export interface TournamentRegistrationPayload {
@@ -547,6 +567,7 @@ export interface TournamentRegistrationPayload {
   team_name?: string;
   teammates?: Array<Record<string, any>>;
   custom_responses?: Record<string, any>;
+  payment_reference?: string;
 }
 
 export interface RosterCompetitor {
@@ -562,8 +583,12 @@ export interface RosterCompetitor {
   team_name?: string | null;
   teammates?: Array<Record<string, any>> | null;
   custom_responses?: Record<string, any> | null;
-  razorpay_order_id?: string | null;
-  razorpay_payment_id?: string | null;
+  payment_reference?: string | null;
+  has_payment_screenshot?: boolean;
+  payment_screenshot_url?: string | null;
+  payment_screenshot_mime?: string | null;
+  payment_verified_at?: string | null;
+  payment_admin_note?: string | null;
   payment_status: PaymentStatus;
   registration_date: string;
   account_username?: string | null;

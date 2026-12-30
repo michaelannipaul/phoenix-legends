@@ -5,8 +5,9 @@ Stores platform-wide configuration and baseline community statistics
 displayed across the public homepage and marketing sections.
 """
 
-from sqlalchemy import Column, Integer, Float, DateTime
+from sqlalchemy import Column, Integer, Float, DateTime, String, Text, LargeBinary
 from sqlalchemy.sql import func
+from sqlalchemy.orm import deferred
 from app.db.session import Base
 
 
@@ -31,6 +32,34 @@ class PlatformSettings(Base):
         default=180,
         nullable=False,
         doc="Total competitive tournaments hosted across FC and PES",
+    )
+    payment_qr_data = deferred(
+        Column(
+            LargeBinary,
+            nullable=True,
+            doc="Uploaded official UPI/QR payment image bytes",
+        )
+    )
+    payment_qr_mime = Column(
+        String(50),
+        nullable=True,
+        doc="MIME type of uploaded QR payment image",
+    )
+    payment_upi_id = Column(
+        String(150),
+        nullable=True,
+        doc="Optional UPI ID displayed alongside payment QR",
+    )
+    payment_recipient_name = Column(
+        String(150),
+        default="Shilton Naskar",
+        nullable=True,
+        doc="Recipient name shown under the payment QR code",
+    )
+    payment_instructions = Column(
+        Text,
+        nullable=True,
+        doc="Optional payment instructions shown to players",
     )
     updated_at = Column(
         DateTime(timezone=True),

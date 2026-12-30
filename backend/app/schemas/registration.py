@@ -47,8 +47,10 @@ class RegistrationResponse(BaseModel):
     team_name: Optional[str] = None
     teammates: Optional[list] = None
     custom_responses: Optional[dict] = None
-    razorpay_order_id: Optional[str] = None
-    razorpay_payment_id: Optional[str] = None
+    payment_reference: Optional[str] = None
+    payment_screenshot_mime: Optional[str] = None
+    payment_verified_at: Optional[datetime] = None
+    payment_admin_note: Optional[str] = None
 
     # Embedded relationships for rich client-side rendering
     user: Optional[UserSummary] = None

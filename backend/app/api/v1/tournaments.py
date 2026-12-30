@@ -33,15 +33,16 @@ import re
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request, Body, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, Request, Body, UploadFile, File, Form
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from app.db.session import get_db
+from app.core.config import settings
 from app.api.deps import get_current_user, require_admin
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.tournament import (
     Tournament,
     GameType,
@@ -192,6 +193,75 @@ def list_my_registrations(
     return registrations
 
 
+
+
+@router.get(
+    "/registrations/{registration_id}/payment-screenshot",
+    summary="View uploaded payment screenshot (Owner or Admin)",
+)
+def get_registration_payment_screenshot(
+    registration_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    is_admin_user = current_user.role == UserRole.ADMIN or current_user.email == settings.BOSS_ADMIN_EMAIL
+    if reg.user_id != current_user.id and not is_admin_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view this payment screenshot.")
+
+    img_bytes = getattr(reg, "payment_screenshot_data", None)
+    img_mime = getattr(reg, "payment_screenshot_mime", None)
+    if not img_bytes or not img_mime:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No payment screenshot uploaded for this registration.")
+
+    return Response(
+        content=img_bytes,
+        media_type=img_mime,
+        headers={"Cache-Control": "private, max-age=120"},
+    )
+
+
+class VerifyQRPaymentPayload(BaseModel):
+    action: str = Field(..., description="'approve' or 'reject'")
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.patch(
+    "/registrations/{registration_id}/verify-payment",
+    response_model=RegistrationResponse,
+    summary="Approve or reject a player's QR payment screenshot (Admin only)",
+)
+def verify_registration_payment(
+    registration_id: int,
+    payload: VerifyQRPaymentPayload,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id, Registration.is_deleted == False).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    act = payload.action.strip().lower()
+    if act not in ("approve", "reject"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Action must be 'approve' or 'reject'.")
+
+    if act == "approve":
+        reg.payment_status = PaymentStatus.COMPLETED
+        reg.payment_verified_at = datetime.now(timezone.utc)
+        reg.payment_admin_note = (payload.note or "").strip() or None
+        reg.is_confirmed = True
+    else:
+        reg.payment_status = PaymentStatus.FAILED
+        reg.payment_admin_note = (payload.note or "").strip() or "Payment screenshot could not be verified. Please re-upload a valid screenshot."
+
+    db.commit()
+    db.refresh(reg)
+    return reg
+
+
 @router.post(
     "/",
     response_model=TournamentResponse,
@@ -263,6 +333,7 @@ class TournamentRegisterPayload(BaseModel):
     team_name: Optional[str] = Field(None, description="Team or Club Name for Co-op / Squad tournaments")
     teammates: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Array of partner/teammate entries for Co-op tournaments")
     custom_responses: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Answers to custom registration questions")
+    payment_reference: Optional[str] = Field(None, max_length=120, description="Optional UTR / UPI transaction reference")
 
 
 @router.post(
@@ -462,6 +533,7 @@ def register_for_tournament(
         team_name=submitted_team_name if submitted_team_name else None,
         teammates=submitted_teammates,
         custom_responses=submitted_custom_responses,
+        payment_reference=(payload.payment_reference or "").strip() or None,
     )
 
     db.add(new_registration)
@@ -606,6 +678,75 @@ def get_all_registrations_admin(
         )
 
     return registrations
+
+
+
+
+@router.get(
+    "/registrations/{registration_id}/payment-screenshot",
+    summary="View uploaded payment screenshot (Owner or Admin)",
+)
+def get_registration_payment_screenshot(
+    registration_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    is_admin_user = current_user.role == UserRole.ADMIN or current_user.email == settings.BOSS_ADMIN_EMAIL
+    if reg.user_id != current_user.id and not is_admin_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view this payment screenshot.")
+
+    img_bytes = getattr(reg, "payment_screenshot_data", None)
+    img_mime = getattr(reg, "payment_screenshot_mime", None)
+    if not img_bytes or not img_mime:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No payment screenshot uploaded for this registration.")
+
+    return Response(
+        content=img_bytes,
+        media_type=img_mime,
+        headers={"Cache-Control": "private, max-age=120"},
+    )
+
+
+class VerifyQRPaymentPayload(BaseModel):
+    action: str = Field(..., description="'approve' or 'reject'")
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.patch(
+    "/registrations/{registration_id}/verify-payment",
+    response_model=RegistrationResponse,
+    summary="Approve or reject a player's QR payment screenshot (Admin only)",
+)
+def verify_registration_payment(
+    registration_id: int,
+    payload: VerifyQRPaymentPayload,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id, Registration.is_deleted == False).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    act = payload.action.strip().lower()
+    if act not in ("approve", "reject"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Action must be 'approve' or 'reject'.")
+
+    if act == "approve":
+        reg.payment_status = PaymentStatus.COMPLETED
+        reg.payment_verified_at = datetime.now(timezone.utc)
+        reg.payment_admin_note = (payload.note or "").strip() or None
+        reg.is_confirmed = True
+    else:
+        reg.payment_status = PaymentStatus.FAILED
+        reg.payment_admin_note = (payload.note or "").strip() or "Payment screenshot could not be verified. Please re-upload a valid screenshot."
+
+    db.commit()
+    db.refresh(reg)
+    return reg
 
 
 @admin_router.delete(
@@ -1149,12 +1290,20 @@ def list_tournament_registrations(
     db: Session = Depends(get_db),
 ) -> List[Registration]:
     """
-    Returns all player registrations for a specific tournament.
-    Enriches display properties for older or fallback records.
+    Returns confirmed/approved player registrations for a specific tournament.
+    Pending or rejected paid entries are excluded until verified by an admin.
     """
     registrations = (
         db.query(Registration)
-        .filter(Registration.tournament_id == tournament_id, Registration.is_deleted == False)
+        .filter(
+            Registration.tournament_id == tournament_id,
+            Registration.is_deleted == False,
+            Registration.payment_status.in_([
+                PaymentStatus.FREE,
+                PaymentStatus.COMPLETED,
+                PaymentStatus.PAID,
+            ]),
+        )
         .order_by(Registration.registration_date.asc())
         .all()
     )
@@ -1170,6 +1319,134 @@ def list_tournament_registrations(
             r.contact_number = r.display_contact_number
 
     return registrations
+
+
+MAX_PAYMENT_SCREENSHOT_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _detect_screenshot_mime(content: bytes) -> Optional[str]:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@router.post(
+    "/registrations/{registration_id}/payment-screenshot",
+    response_model=RegistrationResponse,
+    summary="Upload payment screenshot for a tournament registration",
+)
+async def upload_registration_payment_screenshot(
+    registration_id: int,
+    file: UploadFile = File(...),
+    payment_reference: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id, Registration.is_deleted == False).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    is_admin_user = current_user.role == UserRole.ADMIN or current_user.email == settings.BOSS_ADMIN_EMAIL
+    if reg.user_id != current_user.id and not is_admin_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only upload payment proof for your own registration.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded screenshot is empty.")
+    if len(content) > MAX_PAYMENT_SCREENSHOT_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Payment screenshot must be 5 MB or smaller.")
+
+    mime = _detect_screenshot_mime(content)
+    if not mime:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image format. Please upload a PNG, JPG, or WEBP screenshot.",
+        )
+
+    reg.payment_screenshot_data = content
+    reg.payment_screenshot_mime = mime
+    if payment_reference is not None and payment_reference.strip():
+        reg.payment_reference = payment_reference.strip()[:120]
+
+    # If previously rejected, reset back to pending for re-verification
+    if reg.payment_status == PaymentStatus.FAILED:
+        reg.payment_status = PaymentStatus.PENDING
+        reg.payment_admin_note = None
+
+    db.commit()
+    db.refresh(reg)
+    return reg
+
+
+@router.get(
+    "/registrations/{registration_id}/payment-screenshot",
+    summary="View uploaded payment screenshot (Owner or Admin)",
+)
+def get_registration_payment_screenshot(
+    registration_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    is_admin_user = current_user.role == UserRole.ADMIN or current_user.email == settings.BOSS_ADMIN_EMAIL
+    if reg.user_id != current_user.id and not is_admin_user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view this payment screenshot.")
+
+    img_bytes = getattr(reg, "payment_screenshot_data", None)
+    img_mime = getattr(reg, "payment_screenshot_mime", None)
+    if not img_bytes or not img_mime:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No payment screenshot uploaded for this registration.")
+
+    return Response(
+        content=img_bytes,
+        media_type=img_mime,
+        headers={"Cache-Control": "private, max-age=120"},
+    )
+
+
+class VerifyQRPaymentPayload(BaseModel):
+    action: str = Field(..., description="'approve' or 'reject'")
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.patch(
+    "/registrations/{registration_id}/verify-payment",
+    response_model=RegistrationResponse,
+    summary="Approve or reject a player's QR payment screenshot (Admin only)",
+)
+def verify_registration_payment(
+    registration_id: int,
+    payload: VerifyQRPaymentPayload,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    reg = db.query(Registration).filter(Registration.id == registration_id, Registration.is_deleted == False).first()
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found.")
+
+    act = payload.action.strip().lower()
+    if act not in ("approve", "reject"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Action must be 'approve' or 'reject'.")
+
+    if act == "approve":
+        reg.payment_status = PaymentStatus.COMPLETED
+        reg.payment_verified_at = datetime.now(timezone.utc)
+        reg.payment_admin_note = (payload.note or "").strip() or None
+        reg.is_confirmed = True
+    else:
+        reg.payment_status = PaymentStatus.FAILED
+        reg.payment_admin_note = (payload.note or "").strip() or "Payment screenshot could not be verified. Please re-upload a valid screenshot."
+
+    db.commit()
+    db.refresh(reg)
+    return reg
 
 
 @router.get(

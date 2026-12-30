@@ -1092,3 +1092,88 @@ export const staffApi = {
   getOverview: getStaffOverview,
   updateRole: updateUserRoleAdmin,
 };
+
+export const paymentApi = {
+  async getPaymentQr(): Promise<{
+    has_qr: boolean;
+    qr_image_url?: string | null;
+    recipient_name?: string | null;
+    upi_id?: string | null;
+    instructions?: string | null;
+  }> {
+    const response = await apiClient.get("/settings/payment-qr");
+    return response.data;
+  },
+
+  getPaymentQrImageUrl(cacheBust?: number | string): string {
+    const base = API_BASE_URL.replace(/\/+$/, "");
+    return `${base}/settings/payment-qr/image${cacheBust ? `?v=${cacheBust}` : ""}`;
+  },
+
+  async updatePaymentQr(params: {
+    file?: File | null;
+    recipientName?: string;
+    upiId?: string;
+    instructions?: string;
+  }): Promise<{
+    status: string;
+    has_qr: boolean;
+    qr_image_url?: string | null;
+    recipient_name?: string | null;
+    upi_id?: string | null;
+    instructions?: string | null;
+  }> {
+    const formData = new FormData();
+    if (params.file) formData.append("file", params.file);
+    if (params.recipientName !== undefined) formData.append("recipient_name", params.recipientName);
+    if (params.upiId !== undefined) formData.append("upi_id", params.upiId);
+    if (params.instructions !== undefined) formData.append("instructions", params.instructions);
+    const response = await apiClient.post("/admin/settings/payment-qr", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return response.data;
+  },
+
+  async deletePaymentQr(): Promise<{ status: string; has_qr: boolean }> {
+    const response = await apiClient.delete("/admin/settings/payment-qr");
+    return response.data;
+  },
+
+  async uploadPaymentScreenshot(
+    registrationId: number,
+    file: File,
+    paymentReference?: string
+  ): Promise<Registration> {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (paymentReference && paymentReference.trim()) {
+      formData.append("payment_reference", paymentReference.trim());
+    }
+    const response = await apiClient.post<Registration>(
+      `/tournaments/registrations/${registrationId}/payment-screenshot`,
+      formData,
+      { headers: { "Content-Type": "multipart/form-data" } }
+    );
+    return response.data;
+  },
+
+  async fetchPaymentScreenshotBlobUrl(registrationId: number): Promise<string> {
+    const response = await apiClient.get(
+      `/tournaments/registrations/${registrationId}/payment-screenshot`,
+      { responseType: "blob" }
+    );
+    return URL.createObjectURL(response.data);
+  },
+
+  async verifyRegistrationPayment(
+    registrationId: number,
+    action: "approve" | "reject",
+    note?: string
+  ): Promise<Registration> {
+    const response = await apiClient.patch<Registration>(
+      `/tournaments/registrations/${registrationId}/verify-payment`,
+      { action, note }
+    );
+    return response.data;
+  },
+};

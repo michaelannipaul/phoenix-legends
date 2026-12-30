@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter, useParams } from "next/navigation";
 import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, formatErrorMessage } from "@/lib/apiClient";
+import { tournamentApi, paymentApi, formatErrorMessage } from "@/lib/apiClient";
+import QRPaymentSection from "@/components/QRPaymentSection";
 import {
   Trophy,
   User,
@@ -55,6 +56,10 @@ export default function StandaloneRegisterPage() {
 
   // Custom responses
   const [customResponses, setCustomResponses] = useState<Record<string, any>>({});
+
+  // QR Payment Screenshot & UTR
+  const [paymentScreenshotFile, setPaymentScreenshotFile] = useState<File | null>(null);
+  const [paymentReference, setPaymentReference] = useState<string>("");
 
   // 25-man squad
   const [squadName, setSquadName] = useState("");
@@ -220,6 +225,10 @@ export default function StandaloneRegisterPage() {
       }
     }
 
+    if ((tournament.entry_fee || 0) > 0 && !paymentScreenshotFile) {
+      errors.paymentScreenshot = "Please upload your payment screenshot before submitting.";
+    }
+
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -247,6 +256,7 @@ export default function StandaloneRegisterPage() {
       team_name: isCoop ? teamName.trim() : undefined,
       teammates: isCoop ? teammates : undefined,
       custom_responses: Object.keys(customResponses).length > 0 ? customResponses : undefined,
+      payment_reference: (tournament.entry_fee || 0) > 0 ? (paymentReference.trim() || undefined) : undefined,
       ...(tournament.requires_squad_registration && !isAuction ? {
         squad_name: squadName.trim() || `${name.trim()}'s Squad`,
         squad_players: squadPlayers,
@@ -254,7 +264,10 @@ export default function StandaloneRegisterPage() {
     };
 
     try {
-      await tournamentApi.register(tournament.id, payload);
+      const reg = await tournamentApi.register(tournament.id, payload);
+      if ((tournament.entry_fee || 0) > 0 && paymentScreenshotFile && reg?.id) {
+        await paymentApi.uploadPaymentScreenshot(reg.id, paymentScreenshotFile, paymentReference);
+      }
       setRegisteredSuccess(true);
     } catch (err: unknown) {
       setErrorMsg(formatErrorMessage(err, "Registration failed. You may already be registered."));
@@ -267,9 +280,13 @@ export default function StandaloneRegisterPage() {
     return (
       <div className="max-w-xl mx-auto my-16 p-8 rounded-2xl bg-[#121218] border border-emerald-500/50 text-center space-y-4 shadow-[0_0_50px_rgba(16,185,129,0.2)] animate-fade-in">
         <CheckCircle2 className="w-16 h-16 text-emerald-400 mx-auto" />
-        <h2 className="text-2xl font-black font-display text-white">Enrollment Confirmed!</h2>
+        <h2 className="text-2xl font-black font-display text-white">
+          {(tournament.entry_fee || 0) > 0 ? "Payment Submitted for Verification!" : "Enrollment Confirmed!"}
+        </h2>
         <p className="text-sm text-neutral-300">
-          You have successfully registered for <span className="font-bold text-white">{tournament.title}</span>.
+          {(tournament.entry_fee || 0) > 0
+            ? <>Your registration and payment screenshot for <span className="font-bold text-white">{tournament.title}</span> have been submitted. An Admin will verify your payment and approve your tournament access shortly.</>
+            : <>You have successfully registered for <span className="font-bold text-white">{tournament.title}</span>.</>}
         </p>
         <div className="pt-4 flex items-center justify-center gap-3">
           <Link
@@ -760,6 +777,27 @@ export default function StandaloneRegisterPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* QR Payment & Screenshot Upload for Paid Tournaments */}
+          {(tournament.entry_fee || 0) > 0 && (
+            <QRPaymentSection
+              entryFee={tournament.entry_fee}
+              screenshotFile={paymentScreenshotFile}
+              onScreenshotChange={(file) => {
+                setPaymentScreenshotFile(file);
+                if (file && validationErrors.paymentScreenshot) {
+                  setValidationErrors((prev) => {
+                    const copy = { ...prev };
+                    delete copy.paymentScreenshot;
+                    return copy;
+                  });
+                }
+              }}
+              paymentReference={paymentReference}
+              onPaymentReferenceChange={setPaymentReference}
+              error={validationErrors.paymentScreenshot}
+            />
           )}
 
           {/* Availability Confirmation Checkbox */}

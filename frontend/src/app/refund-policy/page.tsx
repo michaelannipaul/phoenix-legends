@@ -143,7 +143,7 @@ export default function RefundPolicyPage() {
                 >
                   {SUPPORT_EMAIL}
                 </a>{" "}
-                and attach their valid <strong>payment receipt / Razorpay Order ID</strong> along with their registered gaming credentials.
+                and attach their valid <strong>payment screenshot / UTR Transaction Reference</strong> along with their registered gaming credentials.
               </li>
               <li className="pl-1">
                 <strong className="text-white">Settlement Timeline:</strong> All approved refunds will be credited back to the original method of payment (UPI, Net Banking, Credit/Debit Card) within <span className="text-white font-semibold">5 to 7 business days</span> from the date of approval.
@@ -167,7 +167,7 @@ export default function RefundPolicyPage() {
               <ul className="list-disc list-inside pl-4 text-neutral-400 space-y-0.5">
                 <li>Registered Name &amp; Contact Number / WhatsApp</li>
                 <li>Tournament Name &amp; Game Title (EA FC / eFootball)</li>
-                <li>Razorpay Payment ID / Order ID</li>
+                <li>UPI Transaction / UTR Reference ID</li>
                 <li>Attachment: Screenshot or PDF of the Payment Receipt</li>
               </ul>
             </div>

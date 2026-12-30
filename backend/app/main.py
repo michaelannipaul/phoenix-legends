@@ -32,8 +32,6 @@ from pydantic import BaseModel
 from fastapi import FastAPI, WebSocket, HTTPException, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-import razorpay
-from razorpay.errors import SignatureVerificationError
 
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -107,6 +105,11 @@ def run_safe_startup_migrations(engine):
             ("custom_responses", "JSON DEFAULT '{}'"),
             ("razorpay_order_id", "VARCHAR(100)"),
             ("razorpay_payment_id", "VARCHAR(100)"),
+            ("payment_reference", "VARCHAR(120)"),
+            ("payment_screenshot_data", "BYTEA" if is_postgres else "BLOB"),
+            ("payment_screenshot_mime", "VARCHAR(50)"),
+            ("payment_verified_at", "TIMESTAMP WITH TIME ZONE" if is_postgres else "DATETIME"),
+            ("payment_admin_note", "VARCHAR(300)"),
             ("is_deleted", f"BOOLEAN DEFAULT {bool_false}"),
             ("auction_tier", "VARCHAR(50)"),
             ("base_price", "FLOAT DEFAULT 0.20"),
@@ -138,6 +141,13 @@ def run_safe_startup_migrations(engine):
             ("question", "TEXT"),
             ("status", "VARCHAR(50) DEFAULT 'PENDING'"),
             ("admin_response", "TEXT"),
+        ],
+        "platform_settings": [
+            ("payment_qr_data", "BYTEA" if is_postgres else "BLOB"),
+            ("payment_qr_mime", "VARCHAR(50)"),
+            ("payment_upi_id", "VARCHAR(150)"),
+            ("payment_recipient_name", "VARCHAR(150) DEFAULT 'Shilton Naskar'"),
+            ("payment_instructions", "TEXT"),
         ],
     }
 
@@ -807,14 +817,14 @@ def get_all_registrations_admin(
     db: Session = Depends(get_db),
 ):
     """
-    Returns full registration dossier for Super Admin including Razorpay transaction tracking IDs.
+    Returns full registration dossier for Super Admin including QR payment screenshot & verification details.
     """
     verify_boss_admin_access(request, boss_email, db)
 
     query = db.query(Registration)
     if tournament_id is not None:
         query = query.filter(Registration.tournament_id == tournament_id)
-    regs = query.all()
+    regs = query.order_by(Registration.registration_date.desc()).all()
     results = []
     for r in regs:
         u = None
@@ -828,12 +838,14 @@ def get_all_registrations_admin(
         except Exception:
             pass
 
+        has_screenshot = bool(getattr(r, "payment_screenshot_mime", None))
         results.append({
             "id": r.id,
             "user_id": r.user_id,
             "tournament_id": r.tournament_id,
             "tournament_title": t.title if t else f"Tournament #{r.tournament_id}",
             "game_type": t.game_type if t else "N/A",
+            "entry_fee": t.entry_fee if t else 0,
             "player_name": r.player_name or (u.name if u else "Player"),
             "email": u.email if u else "N/A",
             "phone": r.contact_number or (u.whatsapp_number if u else "—"),
@@ -843,8 +855,11 @@ def get_all_registrations_admin(
             "teammates": getattr(r, "teammates", None),
             "custom_responses": getattr(r, "custom_responses", None),
             "payment_status": getattr(r.payment_status, "value", str(r.payment_status)),
-            "razorpay_order_id": r.razorpay_order_id or "—",
-            "razorpay_payment_id": r.razorpay_payment_id or "—",
+            "payment_reference": getattr(r, "payment_reference", None) or "—",
+            "has_payment_screenshot": has_screenshot,
+            "payment_screenshot_url": f"/api/tournaments/registrations/{r.id}/payment-screenshot" if has_screenshot else None,
+            "payment_verified_at": r.payment_verified_at.isoformat() if getattr(r, "payment_verified_at", None) else None,
+            "payment_admin_note": getattr(r, "payment_admin_note", None),
             "is_confirmed": r.is_confirmed,
             "is_deleted": bool(getattr(r, "is_deleted", False)),
             "registration_date": r.registration_date.isoformat() if hasattr(r, "registration_date") and r.registration_date else None,
@@ -917,342 +932,3 @@ def update_user_name(request: NameUpdateRequest, db: Session = Depends(get_db)):
 
 import time
 from typing import Optional
-
-class PaymentOrderRequest(BaseModel):
-    tournament_id: Optional[int] = None
-    fee_amount: Optional[float] = None
-    inr_amount: Optional[float] = None
-    receipt: Optional[str] = None
-    user_email: Optional[str] = None
-
-@app.post("/api/payments/create-order", tags=["payments"])
-def create_payment_order(request: PaymentOrderRequest, db: Session = Depends(get_db)):
-    """
-    Creates a Razorpay payment order strictly denominated in Indian Rupees (INR).
-    Converts amount to paise (1 INR = 100 paise).
-    """
-    amount_inr = request.inr_amount or request.fee_amount
-    if amount_inr is None and request.tournament_id:
-        from app.models.tournament import Tournament
-        tourney = db.query(Tournament).filter(Tournament.id == request.tournament_id).first()
-        if tourney:
-            amount_inr = float(tourney.entry_fee)
-
-    if not amount_inr or amount_inr <= 0:
-        raise HTTPException(status_code=400, detail="Invalid payment amount. Amount must be greater than 0 INR.")
-
-    amount_in_paise = int(round(amount_inr * 100))
-    receipt_id = request.receipt or f"rcpt_{request.tournament_id or 0}_{int(time.time())}"
-
-    key_id = os.getenv("RAZORPAY_KEY_ID")
-    key_secret = os.getenv("RAZORPAY_KEY_SECRET")
-
-    # Strictly set currency to "INR"
-    order_params = {
-        "amount": amount_in_paise,
-        "currency": "INR",
-        "receipt": receipt_id,
-        "payment_capture": 1,
-        "notes": {
-            "tournament_id": str(request.tournament_id or ""),
-            "user_email": str(request.user_email or ""),
-        }
-    }
-
-    try:
-        import razorpay
-        if key_id and key_secret:
-            client = razorpay.Client(auth=(key_id, key_secret))
-            razorpay_order = client.order.create(data=order_params)
-            return {
-                "order_id": razorpay_order["id"],
-                "inr_amount": amount_inr,
-                "amount_paise": amount_in_paise,
-                "currency": "INR",
-                "key_id": key_id,
-                "status": razorpay_order.get("status", "created"),
-            }
-    except Exception as exc:
-        import logging
-        logging.getLogger("uvicorn").warning(f"[PAYMENTS] Razorpay SDK dispatch notice: {exc}")
-
-    return {
-        "order_id": f"order_inr_mock_{int(time.time())}",
-        "inr_amount": amount_inr,
-        "amount_paise": amount_in_paise,
-        "currency": "INR",
-        "key_id": key_id or "rzp_test_placeholder",
-        "status": "created",
-    }
-
-import hmac
-import hashlib
-from app.models.registration import PaymentStatus
-
-class VerifyPaymentRequest(BaseModel):
-    razorpay_order_id: str
-    razorpay_payment_id: str
-    razorpay_signature: str
-    tournament_id: int
-    user_email: str
-
-@app.post("/api/payments/verify", tags=["payments"])
-def verify_payment(request: VerifyPaymentRequest, db: Session = Depends(get_db)):
-    """
-    Cryptographically verifies the Razorpay payment signature and activates
-    the user's tournament registration status to 'completed'.
-    """
-    key_secret = os.getenv("RAZORPAY_KEY_SECRET")
-
-    # 1. Signature Verification
-    if key_secret and not request.razorpay_order_id.startswith("order_inr_mock_"):
-        generated_signature = hmac.new(
-            key_secret.encode("utf-8"),
-            f"{request.razorpay_order_id}|{request.razorpay_payment_id}".encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-
-        if not hmac.compare_digest(generated_signature, request.razorpay_signature):
-            raise HTTPException(
-                status_code=400,
-                detail="Payment signature verification failed. Untrusted transaction.",
-            )
-
-    # 2. Retrieve User
-    user = db.query(User).filter(User.email == request.user_email).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User account not found for this transaction.")
-
-    # 3. Retrieve or Create Tournament Registration
-    from app.models.tournament import Tournament
-    tourney = db.query(Tournament).filter(Tournament.id == request.tournament_id).first()
-    if not tourney:
-        raise HTTPException(status_code=404, detail="Tournament not found.")
-
-    registration = (
-        db.query(Registration)
-        .filter(
-            Registration.tournament_id == request.tournament_id,
-            Registration.user_id == user.id,
-        )
-        .first()
-    )
-
-    if registration:
-        registration.payment_status = PaymentStatus.COMPLETED
-        registration.is_confirmed = True
-        registration.razorpay_order_id = request.razorpay_order_id
-        registration.razorpay_payment_id = request.razorpay_payment_id
-    else:
-        registration = Registration(
-            user_id=user.id,
-            tournament_id=request.tournament_id,
-            payment_status=PaymentStatus.COMPLETED,
-            player_name=user.name or user.username or "Competitor",
-            game_id=user.game_id or "Competitor",
-            game_name=user.username or "Competitor",
-            contact_number=user.whatsapp_number or "",
-            is_confirmed=True,
-            ovr_rating=75,
-            razorpay_order_id=request.razorpay_order_id,
-            razorpay_payment_id=request.razorpay_payment_id,
-        )
-        db.add(registration)
-
-    db.commit()
-    db.refresh(registration)
-
-    return {
-        "status": "success",
-        "message": f"Payment verified! Enrolled into '{tourney.title}'.",
-        "registration_id": registration.id,
-        "payment_status": "completed",
-        "payment_id": request.razorpay_payment_id,
-        "tournament_id": tourney.id,
-    }
-
-
-@app.post("/webhook/razorpay", tags=["payments"])
-@app.post("/api/webhook/razorpay", tags=["payments"])
-async def razorpay_webhook(
-    request: Request,
-    db: Session = Depends(get_db),
-):
-    """
-    Secure Razorpay Webhook Handler to prevent fraud.
-    1. Extracts 'X-Razorpay-Signature' header.
-    2. Validates HMAC signature with razorpay_client.utility.verify_webhook_signature.
-    3. Handles 'payment.captured' events.
-    4. Looks up user registration in PostgreSQL/SQLite using order_id, receipt, or embedded metadata.
-    5. Implements idempotency: verifies status is not already 'PAID' before updating.
-    """
-    # 1. Extract signature from request headers
-    signature = request.headers.get("X-Razorpay-Signature") or request.headers.get("x-razorpay-signature")
-    if not signature:
-        raise HTTPException(
-            status_code=400,
-            detail="Missing required X-Razorpay-Signature header.",
-        )
-
-    # 2. Extract raw body bytes for cryptographic verification
-    body_bytes = await request.body()
-    body_str = body_bytes.decode("utf-8")
-
-    # 3. Retrieve Webhook Secret
-    webhook_secret = os.getenv("RAZORPAY_WEBHOOK_SECRET") or os.getenv("RAZORPAY_KEY_SECRET", "")
-    if not webhook_secret:
-        raise HTTPException(
-            status_code=500,
-            detail="Razorpay webhook secret is not configured on the server.",
-        )
-
-    key_id = os.getenv("RAZORPAY_KEY_ID", "")
-    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "")
-    razorpay_client = razorpay.Client(auth=(key_id, key_secret))
-
-    # 4. Verify signature cryptographically
-    try:
-        razorpay_client.utility.verify_webhook_signature(
-            body_str,
-            signature,
-            webhook_secret,
-        )
-    except SignatureVerificationError as err:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid Razorpay webhook signature: {str(err)}",
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Webhook signature verification failed: {str(exc)}",
-        )
-
-    # 5. Parse verified JSON payload
-    try:
-        event_payload = json.loads(body_str)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.")
-
-    event_type = event_payload.get("event")
-
-    # Only process 'payment.captured'
-    if event_type != "payment.captured":
-        return {
-            "status": "ignored",
-            "message": f"Webhook event '{event_type}' received and acknowledged.",
-        }
-
-    # Extract payment and order entity data
-    payload_data = event_payload.get("payload", {})
-    payment_entity = payload_data.get("payment", {}).get("entity", {})
-    order_entity = payload_data.get("order", {}).get("entity", {})
-
-    order_id = payment_entity.get("order_id") or order_entity.get("id")
-    receipt = order_entity.get("receipt") or payment_entity.get("receipt")
-    notes = payment_entity.get("notes") or order_entity.get("notes") or {}
-
-    user_email = notes.get("user_email") or notes.get("email")
-    tournament_id = notes.get("tournament_id")
-
-    # If tournament_id missing in notes, attempt extracting from receipt (rcpt_{tournament_id}_{timestamp})
-    if not tournament_id and receipt and receipt.startswith("rcpt_"):
-        parts = receipt.split("_")
-        if len(parts) >= 2 and parts[1].isdigit():
-            tournament_id = int(parts[1])
-
-    registration = None
-
-    # Lookup registration using user email & tournament
-    if user_email and tournament_id:
-        user = db.query(User).filter(User.email == user_email).first()
-        if user:
-            registration = (
-                db.query(Registration)
-                .filter(
-                    Registration.user_id == user.id,
-                    Registration.tournament_id == int(tournament_id),
-                )
-                .first()
-            )
-
-    # Lookup registration using receipt ID directly if applicable
-    if not registration and receipt:
-        if receipt.isdigit():
-            registration = db.query(Registration).filter(Registration.id == int(receipt)).first()
-        elif receipt.startswith("reg_"):
-            reg_id = receipt.replace("reg_", "")
-            if reg_id.isdigit():
-                registration = db.query(Registration).filter(Registration.id == int(reg_id)).first()
-
-    # If registration doesn't exist yet, create it as PAID
-    if not registration and user_email and tournament_id:
-        user = db.query(User).filter(User.email == user_email).first()
-        from app.models.tournament import Tournament
-        tourney = db.query(Tournament).filter(Tournament.id == int(tournament_id)).first()
-        if user and tourney:
-            registration = Registration(
-                user_id=user.id,
-                tournament_id=tourney.id,
-                payment_status=PaymentStatus.PAID,
-                player_name=user.name or user.username or "Competitor",
-                game_id=user.game_id or "Competitor",
-                game_name=user.username or "Competitor",
-                contact_number=user.whatsapp_number or "",
-                is_confirmed=True,
-                ovr_rating=75,
-                razorpay_order_id=order_id,
-                razorpay_payment_id=payment_entity.get("id"),
-            )
-            db.add(registration)
-            db.commit()
-            db.refresh(registration)
-            return {
-                "status": "success",
-                "message": f"User {user_email} successfully registered and marked as PAID.",
-                "registration_id": registration.id,
-                "order_id": order_id,
-                "payment_status": "PAID",
-            }
-
-    if not registration:
-        return {
-            "status": "warning",
-            "message": "Payment captured, but matching tournament registration could not be resolved from order_id/receipt.",
-            "order_id": order_id,
-            "receipt": receipt,
-        }
-
-    # 6. Idempotency Check: Do not update if already PAID or COMPLETED
-    current_status = getattr(registration.payment_status, "value", str(registration.payment_status)).upper()
-    if current_status in ("PAID", "COMPLETED"):
-        if order_id and not registration.razorpay_order_id:
-            registration.razorpay_order_id = order_id
-        if payment_entity.get("id") and not registration.razorpay_payment_id:
-            registration.razorpay_payment_id = payment_entity.get("id")
-        db.commit()
-        return {
-            "status": "success",
-            "message": "Idempotent event: Registration status is already PAID.",
-            "registration_id": registration.id,
-            "order_id": order_id,
-            "payment_status": current_status,
-        }
-
-    # 7. Update status to 'PAID'
-    registration.payment_status = PaymentStatus.PAID
-    registration.is_confirmed = True
-    if order_id:
-        registration.razorpay_order_id = order_id
-    if payment_entity.get("id"):
-        registration.razorpay_payment_id = payment_entity.get("id")
-    db.commit()
-    db.refresh(registration)
-
-    return {
-        "status": "success",
-        "message": "Registration payment status successfully updated to PAID.",
-        "registration_id": registration.id,
-        "order_id": order_id,
-        "payment_status": "PAID",
-    }
