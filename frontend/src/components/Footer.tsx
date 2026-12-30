@@ -141,11 +141,11 @@ export const Footer: React.FC = () => {
             <ul className="mt-3 space-y-2 text-xs">
               <li className="flex items-center gap-1.5 text-neutral-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#ff5500]" />
-                EA Sports FC 25 / FC 26
+                EA Sports FC 27
               </li>
               <li className="flex items-center gap-1.5 text-neutral-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#00e5ff]" />
-                Konami eFootball PES 2025
+                Konami eFootball (PES)
               </li>
               <li className="flex items-center gap-1.5 text-neutral-400">
                 <Gamepad2 className="h-3.5 w-3.5 text-neutral-500" />
@@ -174,7 +174,7 @@ export const Footer: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-lg border border-[#25D366]/40 bg-[#25D366]/10 px-3 py-2 text-xs font-bold text-[#62e08e] transition-colors hover:bg-[#25D366]/20"
               >
                 <WhatsAppIcon className="h-3.5 w-3.5 text-[#25D366]" />
-                <span>FC Mobile Family WhatsApp</span>
+                <span>Join Our Community (WhatsApp)</span>
                 <ExternalLink className="h-3 w-3 ml-auto opacity-70" />
               </a>
 

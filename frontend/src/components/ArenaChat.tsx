@@ -421,8 +421,8 @@ export const ArenaChat: React.FC = () => {
 
   const aiSuggestions = [
     "Tournament Rules & Formats",
-    "Best FC 24/25 Meta Formations",
-    "eFootball Defensive Tips",
+    "Best FC 27 Meta Formations",
+    "Konami eFootball Tips",
     "Knockout Bracket Advancements",
   ];
 

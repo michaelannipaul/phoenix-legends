@@ -297,7 +297,7 @@ export default function HomePage() {
             </div>
 
             <h3 className="mt-4 text-2xl font-black text-white font-display">
-              EA SPORTS FC 25 / FC 26
+              EA SPORTS FC 27
             </h3>
             <p className="mt-2 text-xs text-neutral-300 leading-relaxed">
               Experience the pinnacle of tactical virtual football. Compete in 1v1

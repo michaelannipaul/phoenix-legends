@@ -78,7 +78,7 @@ export const CommunityCTA: React.FC = () => {
         </div>
 
         <div className="mt-12 grid grid-cols-1 gap-8 md:grid-cols-2">
-          {/* Card 1: WhatsApp - FC Mobile Family (General) */}
+          {/* Card 1: WhatsApp - Phoenix Legends Family (FC + eFootball) */}
           <div className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[#1e3428] bg-gradient-to-b from-[#0e1c15] to-[#0a140f] p-7 transition-all duration-300 hover:border-[#25D366] hover:shadow-[0_0_40px_rgba(37,211,102,0.25)]">
             <div className="pointer-events-none absolute -top-24 -right-24 h-48 w-48 rounded-full bg-[#25D366]/15 blur-3xl" />
 
@@ -108,7 +108,7 @@ export const CommunityCTA: React.FC = () => {
                   Official WhatsApp Group
                 </span>
                 <h3 className="text-2xl font-black text-white font-display mt-0.5">
-                  FC Mobile Family (General)
+                  Phoenix Legends Family
                 </h3>
               </div>
 
@@ -124,7 +124,7 @@ export const CommunityCTA: React.FC = () => {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={whatsappQrUrl}
-                      alt="FC Mobile Family WhatsApp QR Code"
+                      alt="Phoenix Legends Family WhatsApp QR Code"
                       width={160}
                       height={160}
                       className="h-40 w-40 object-contain"
@@ -147,7 +147,7 @@ export const CommunityCTA: React.FC = () => {
                 </li>
                 <li className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-[#25D366] shrink-0" />
-                  <span>Daily EA FC Mobile scrim matchmaking & clan battles</span>
+                  <span>Daily EA Sports FC &amp; Konami eFootball scrims &amp; clan battles</span>
                 </li>
               </ul>
             </div>
@@ -160,7 +160,7 @@ export const CommunityCTA: React.FC = () => {
                 className="flex w-full sm:flex-1 items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-sm font-bold text-black shadow-[0_0_20px_rgba(37,211,102,0.4)] transition-all hover:bg-[#20ba59] hover:shadow-[0_0_30px_rgba(37,211,102,0.6)]"
               >
                 <WhatsAppIcon className="h-4 w-4" />
-                <span>Join FC Mobile Family</span>
+                <span>Join Our Community</span>
                 <ExternalLink className="h-4 w-4 ml-0.5" />
               </a>
 

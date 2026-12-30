@@ -38,7 +38,8 @@ export const metadata: Metadata = {
   description:
     "The premier competitive esports arena for EA Sports FC and eFootball PES. Join tournaments, rise through the leaderboards, and claim cash prize pools.",
   keywords: [
-    "EA Sports FC 25",
+    "EA Sports FC 27",
+    "Konami eFootball",
     "eFootball PES",
     "Esports Tournament",
     "Gaming Community",

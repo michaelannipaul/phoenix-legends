@@ -169,8 +169,7 @@ Winner: {p1_name if s1 > s2 else p2_name if s2 > s1 else 'Honors even in a gripp
 
     try:
         genai.configure(api_key=api_key)
-        # Explicitly initialize gemini-1.5-pro as requested
-        model = genai.GenerativeModel("gemini-1.5-pro")
+        model = genai.GenerativeModel("gemini-2.5-flash")
         response = model.generate_content(prompt)
         report = response.text.strip()
         fixture.match_report = report

@@ -53,7 +53,8 @@ from app.models.tournament import (
 from app.models.registration import Registration, PaymentStatus
 from app.models.squad import TournamentSquad, SquadPlayer
 from app.models.match import MatchFixture
-from app.schemas.tour....   TournamentCreate,
+from app.schemas.tournament import (
+    TournamentCreate,
     TournamentUpdate,
     TournamentResponse,
     TournamentStatusUpdate,

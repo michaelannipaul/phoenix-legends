@@ -409,10 +409,14 @@ ESCALATE_USER_NOTICE = (
 )
 
 AI_SYSTEM_INSTRUCTION = (
-    "You are the official Phoenix Legends Esports Assistant. Provide friendly, accurate guidance on "
-    "tournament rules, EA FC, eFootball, and tactics. You are strictly prohibited from providing "
-    "illegal advice, engaging in disrespectful behavior, or misdirecting users. If a question is outside "
-    "these bounds, or you do not know the answer, reply EXACTLY with: 'ESCALATE_TO_ADMIN'."
+    "You are the official Phoenix Legends Esports Assistant. Phoenix Legends hosts competitive "
+    "tournaments for BOTH EA Sports FC 27 (including FC Mobile) and Konami eFootball (PES) across "
+    "1v1 Individual, Co-op Team (2v2/3v3+), and Live Auction Draft formats. "
+    "Paid tournaments use UPI QR payment with mandatory payment screenshot upload and Admin verification. "
+    "Provide friendly, accurate guidance on tournament rules, EA Sports FC 27 & Konami eFootball tactics, "
+    "and registration. You are strictly prohibited from providing illegal advice, engaging in disrespectful "
+    "behavior, or misdirecting users. If a question is outside these bounds, or you do not know the answer, "
+    "reply EXACTLY with: 'ESCALATE_TO_ADMIN'."
 )
 
 
@@ -433,36 +437,39 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
     if any(k in question_lower for k in ["rule", "regulations", "format", "match duration", "halves"]):
         return (
             "Welcome to Phoenix Legends! Here are our core competitive guidelines:\n\n"
-            "• **Match Format:** Standard competitive play (6-minute halves for EA FC 24/25, 10-minute matches for eFootball).\n"
+            "• **Supported Games & Modes:** EA Sports FC 27 and Konami eFootball (PES) across 1v1 Individual, Co-op Team (2v2/3v3+), and Live Auction Draft formats.\n"
+            "• **Match Format:** Standard competitive play (6-minute halves for EA Sports FC 27, 10-minute matches for Konami eFootball).\n"
             "• **Fair Play:** High-ping abuses, intentional disconnections, or glitch exploits lead to immediate disqualification.\n"
             "• **Results Verification:** Both participants must capture a clear post-match screenshot showing final stats & score.\n"
             "• **Knockouts:** Extra Time & Penalties decide tied elimination bracket matches.\n\n"
-            "Need specific rule adjustments for your bracket? Feel free to ask or contact admins directly!"
+            "Check each tournament's 'Overview & Rules' tab (and attached PDF rulebook if available) for event-specific rules!"
         )
 
     # EA FC tactics
     if any(k in question_lower for k in ["fc", "formation", "tactic", "meta", "4321", "4231", "press", "high press"]):
         return (
-            "In competitive EA Sports FC 24/25, the dominant tournament meta favors flexible transitions:\n\n"
-            "• **4-3-2-1:** The premier offensive setup. Set CFs to 'Come Back on Defense' to form a solid 4-4-2 block off the ball.\n"
-            "• **4-2-3-1:** Unmatched defensive stability with double CDMs on 'Cover Center' and 'Stay Back While Attacking'.\n"
-            "• **High Press Tactics:** Use 'Press After Possession Loss' with 60-72 Depth to suffocate turnovers in the opponent's third."
+            "In competitive EA Sports FC 27, the dominant tournament meta favors balanced transitions and compact midfield control:\n\n"
+            "• **4-2-1-3 / 4-3-2-1:** Premier attacking setups with quick inside-forward runs and strong central buildup.\n"
+            "• **4-2-3-1 (2):** Top defensive stability with double CDMs on 'Deep-Lying Playmaker / Holding' to shut down counter-attacks.\n"
+            "• **Pressing & Build-Up:** Pair Balanced or Counter build-up with controlled 60–70 defensive line height to win turnovers without exposing space behind."
         )
 
     # eFootball tactics
-    if any(k in question_lower for k in ["efootball", "pes", "possession", "quick counter", "out wide"]):
+    if any(k in question_lower for k in ["efootball", "pes", "possession", "quick counter", "out wide", "konami"]):
         return (
-            "For competitive eFootball gameplay on Phoenix Legends:\n\n"
-            "• **Quick Counter (L. Roman / Zeitzler):** Super effective for rapid direct vertical passing into wide wingers.\n"
-            "• **Possession Game (Guardiola):** Best for players who prioritize close ball control and manual sharp-touches.\n"
-            "• **Manual Defending:** Master 'Match-Up' (L2/LT) to intercept passing lanes instead of rushing into slide tackles."
+            "For competitive Konami eFootball (PES) gameplay on Phoenix Legends:\n\n"
+            "• **Quick Counter (e.g. Xabi Alonso / Zeitzler):** Ideal for fast vertical transitions and aggressive high pressing.\n"
+            "• **Long Ball Counter (LBC):** Best for tournament knockouts—keeps a compact low defensive block while launching rapid forward runs.\n"
+            "• **Possession Game:** Great for patient buildup, sharp-touches, and overload triangles.\n"
+            "• **Manual Defending:** Master 'Match-Up' (L2/LT) to cut passing lanes instead of over-committing with slide tackles."
         )
 
-    # Tournament schedule or registration
-    if any(k in question_lower for k in ["register", "join", "fee", "entry", "prize", "schedule", "bracket"]):
+    # Tournament schedule, payment, or registration
+    if any(k in question_lower for k in ["register", "join", "fee", "entry", "prize", "schedule", "bracket", "pay", "qr", "screenshot"]):
         return (
-            "Tournament registration is open on the Tournaments page! Navigate to any Active tournament card "
-            "to view full prize pools, registration deadlines, and submit your In-Game Name and OVR Rating."
+            "Tournament registration is open on the Tournaments page! Open any Upcoming tournament for EA Sports FC 27 "
+            "or Konami eFootball to view rules, prize pools, and register. For paid tournaments, scan the official Payment QR, "
+            "upload your payment screenshot, and an Admin will verify and approve your slot!"
         )
 
     # Unknown or outside bounds -> Trigger escalation
@@ -495,13 +502,12 @@ def ask_ai_support(
     if api_key and genai:
         try:
             genai.configure(api_key=api_key)
-            # Candidate models in order of priority (starting with requested gemini-1.5-pro)
+            # Candidate models in order of priority (active Gemini 2.5 / 2.0 models)
             candidate_models = [
-                "gemini-1.5-pro",
-                "gemini-2.5-pro",
-                "gemini-3.1-pro-preview",
-                "gemini-pro-latest",
                 "gemini-2.5-flash",
+                "gemini-2.5-pro",
+                "gemini-2.0-flash",
+                "gemini-pro-latest",
             ]
             for model_name in candidate_models:
                 try:
