@@ -180,15 +180,17 @@ def send_otp_email(recipient_email: str, otp_code: str, recipient_name: Optional
         "content-type": "application/json"
     }
     
-    # Render the HTML template you already created above
+    # Render both HTML and plain-text versions to improve deliverability
     html_content = generate_otp_email_html(recipient_name, otp_code)
+    text_content = generate_otp_email_text(recipient_name, otp_code)
 
     payload = {
         # IMPORTANT: Change this to the exact email you verified on Brevo!
         "sender": {"name": "Phoenix Legends", "email": "aniruddhap626@gmail.com"}, 
         "to": [{"email": recipient_email, "name": recipient_name or "Competitor"}],
         "subject": "Phoenix Legends - Account Verification Code",
-        "htmlContent": html_content
+        "htmlContent": html_content,
+        "textContent": text_content,
     }
 
     try:

@@ -646,6 +646,9 @@ export const SignupForm: React.FC<SignupFormProps> = ({
               We sent a 6-digit verification code to:
             </p>
             <p className="text-sm font-semibold text-[#ff5500] mt-0.5">{email}</p>
+            <p className="text-xs text-amber-300/90 mt-2 bg-amber-950/30 border border-amber-500/30 rounded-lg px-3 py-1.5 inline-block">
+              Didn&apos;t see it in Inbox? Please check your <strong>Spam / Junk</strong> folder!
+            </p>
           </div>
 
           {/* Notification Alert */}
