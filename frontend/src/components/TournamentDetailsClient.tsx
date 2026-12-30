@@ -1029,13 +1029,15 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
               <span className="text-xs font-semibold text-neutral-300">
                 {registrations.length} Players Confirmed
               </span>
-              <button
-                onClick={() => setIsDocModalOpen(true)}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252533] text-xs font-bold font-display uppercase tracking-wider text-white border border-[#2e2e3e] shadow-md transition-all cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#ff5500]" />
-                <span>Official Dossier</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setIsDocModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a1a24] hover:bg-[#252533] text-xs font-bold font-display uppercase tracking-wider text-white border border-[#2e2e3e] shadow-md transition-all cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#ff5500]" />
+                  <span>Official Dossier</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1079,12 +1081,14 @@ export const TournamentDetailsClient: React.FC<TournamentDetailsClientProps> = (
         }}
       />
 
-      {/* Official Roster Document Modal */}
-      <RosterDocumentModal
-        isOpen={isDocModalOpen}
-        tournamentId={tournament.id}
-        onClose={() => setIsDocModalOpen(false)}
-      />
+      {/* Official Roster Document Modal (Admin & Boss Admin only) */}
+      {isAdmin && (
+        <RosterDocumentModal
+          isOpen={isDocModalOpen}
+          tournamentId={tournament.id}
+          onClose={() => setIsDocModalOpen(false)}
+        />
+      )}
 
       {/* Auction Admin Console Modal */}
       <AuctionAdminModal

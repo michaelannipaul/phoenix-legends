@@ -53,8 +53,7 @@ from app.models.tournament import (
 from app.models.registration import Registration, PaymentStatus
 from app.models.squad import TournamentSquad, SquadPlayer
 from app.models.match import MatchFixture
-from app.schemas.tournament import (
-    TournamentCreate,
+from app.schemas.tour....   TournamentCreate,
     TournamentUpdate,
     TournamentResponse,
     TournamentStatusUpdate,
@@ -834,6 +833,7 @@ def get_tournament_roster_document(
     tournament_id: int,
     format: str = Query("json", description="Document format: 'json', 'csv', or 'markdown'"),
     db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
 ):
     """
     Generates an official Federation Document for tournament competitors.
@@ -1315,8 +1315,12 @@ def list_tournament_registrations(
             r.game_id = r.display_game_id
         if not r.game_name:
             r.game_name = r.display_game_name
-        if not r.contact_number:
-            r.contact_number = r.display_contact_number
+        # Never expose private phone/WhatsApp or payment proof details on public roster
+        r.contact_number = None
+        r.payment_reference = None
+        r.payment_admin_note = None
+        if r.user:
+            r.user.whatsapp_number = None
 
     return registrations
 
