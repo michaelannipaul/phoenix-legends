@@ -1016,41 +1016,18 @@ export const healthApi = {
 export default apiClient;
 
 export const deletePlatformUser = async (targetEmail: string) => {
-  const response = await fetch(`${API_BASE_URL}/admin/delete-user/${targetEmail}`, {
-    method: 'DELETE',
-    headers: {
-      'Content-Type': 'application/json',
-      // Sends your boss authorization header
-      'boss-email': 'aniruddhap626@gmail.com'
-    }
-  });
-
-  if (!response.ok) throw new Error("Failed to delete user");
-  return response.json();
+  const response = await apiClient.delete(`/admin/delete-user/${encodeURIComponent(targetEmail)}`);
+  return response.data;
 };
 
 export const getAllPlatformUsers = async () => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/users`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'boss-email': 'aniruddhap626@gmail.com'
-    }
-  });
-  if (!response.ok) throw new Error("Failed to fetch users");
-  return response.json();
+  const response = await apiClient.get(`/admin/users`);
+  return response.data;
 };
 
 export const getPlayerStats = async (email: string) => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/user-stats/${encodeURIComponent(email)}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'boss-email': 'aniruddhap626@gmail.com'
-    }
-  });
-  if (!response.ok) throw new Error("Failed to fetch player stats");
-  return response.json();
+  const response = await apiClient.get(`/admin/user-stats/${encodeURIComponent(email)}`);
+  return response.data;
 };
 
 export const createRazorpayOrder = async (payload: {
@@ -1060,66 +1037,23 @@ export const createRazorpayOrder = async (payload: {
   receipt?: string;
   user_email?: string;
 }) => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/payments/create-order`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) throw new Error("Failed to create Razorpay order");
-  return response.json();
+  const response = await apiClient.post(`/payments/create-order`, payload);
+  return response.data;
 };
 
 export const deleteTournamentAdmin = async (tournamentId: number) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}`, {
-    method: 'DELETE',
-    headers,
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to delete tournament");
-  }
-  return response.json();
+  const response = await apiClient.delete(`/tournaments/${tournamentId}`);
+  return response.data;
 };
 
 export const getBossTournaments = async (): Promise<Tournament[]> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/tournaments`, {
-    method: 'GET',
-    headers,
-  });
-  if (!response.ok) throw new Error("Failed to fetch admin tournaments");
-  return response.json();
+  const response = await apiClient.get<Tournament[]>(`/admin/tournaments`);
+  return response.data;
 };
 
 export const getBossRegistrations = async () => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/admin/registrations`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'boss-email': 'aniruddhap626@gmail.com',
-    },
-  });
-  if (!response.ok) throw new Error("Failed to fetch registrations");
-  return response.json();
+  const response = await apiClient.get(`/admin/registrations`);
+  return response.data;
 };
 
 export const verifyRazorpayPayment = async (payload: {
@@ -1129,88 +1063,29 @@ export const verifyRazorpayPayment = async (payload: {
   tournament_id: number;
   user_email: string;
 }) => {
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/payments/verify`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Payment verification failed");
-  }
-  return response.json();
+  const response = await apiClient.post(`/payments/verify`, payload);
+  return response.data;
 };
 
 export const updateTournamentStatusAdmin = async (
   tournamentId: number,
   status: "DRAFT" | "UPCOMING" | "ONGOING" | "COMPLETED" | "ARCHIVED" | string
 ) => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`https://phoenix-legends.onrender.com/api/tournaments/${tournamentId}/status`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ status }),
-  });
-
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update tournament status");
-  }
-  return response.json();
+  const response = await apiClient.patch(`/tournaments/${tournamentId}/status`, { status });
+  return response.data;
 };
 
 export const getStaffOverview = async (): Promise<StaffOverviewResponse> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const response = await fetch(`${API_BASE_URL}/admin/staff-overview`, {
-    method: 'GET',
-    headers,
-  });
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to fetch staff overview");
-  }
-  return response.json();
+  const response = await apiClient.get<StaffOverviewResponse>(`/admin/staff-overview`);
+  return response.data;
 };
 
 export const updateUserRoleAdmin = async (
   userId: number,
   role: 'admin' | 'executive' | 'player' | string
 ): Promise<{ status: string; message: string; user: StaffMember }> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('phoenix_token') || localStorage.getItem('access_token') : null;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'boss-email': 'aniruddhap626@gmail.com',
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  const response = await fetch(`${API_BASE_URL}/admin/users/${userId}/role`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ role }),
-  });
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.detail || "Failed to update user role");
-  }
-  return response.json();
+  const response = await apiClient.patch(`/admin/users/${userId}/role`, { role });
+  return response.data;
 };
 
 export const staffApi = {

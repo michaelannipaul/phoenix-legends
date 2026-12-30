@@ -31,6 +31,7 @@ from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from fastapi import FastAPI, WebSocket, HTTPException, Header, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 import razorpay
 from razorpay.errors import SignatureVerificationError
 
@@ -230,16 +231,20 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # -----------------------------------------------------------------------------
-# CORS Middleware Configuration (Production Hardened)
+# CORS & Compression Middleware Configuration (Production Hardened)
 # -----------------------------------------------------------------------------
-# Restricted exclusively to the live frontend domain without wildcards or localhost.
+allowed_origins = list(dict.fromkeys([
+    *(settings.BACKEND_CORS_ORIGINS if isinstance(settings.BACKEND_CORS_ORIGINS, list) else []),
+    "https://phoenix-legends.vercel.app",
+]))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://phoenix-legends.vercel.app"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 from sqlalchemy.orm import Session
 
 # Adjust these imports based on your actual file locations
@@ -257,18 +262,9 @@ def verify_boss_admin_access(
     db: Optional[Session] = None
 ):
     """
-    Verifies that the requester is the Boss Admin (aniruddhap626@gmail.com).
-    Supports:
-    1. Direct header: 'boss-email' or 'x-boss-email' == 'aniruddhap626@gmail.com'
-    2. Bearer JWT: Authorization header decoded with matching email 'aniruddhap626@gmail.com'
+    Verifies that the requester is the Boss Admin strictly via a valid signed Bearer JWT.
     """
     auth_header = request.headers.get("authorization")
-    req_boss_email = request.headers.get("boss-email") or request.headers.get("x-boss-email")
-    is_boss = boss_email_header == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
-
-    if is_boss:
-        return True
-
     if not auth_header or not auth_header.startswith("Bearer "):
         raise HTTPException(
             status_code=403,
@@ -283,13 +279,13 @@ def verify_boss_admin_access(
             raise HTTPException(status_code=403, detail="Access Denied: Invalid or expired token.")
 
         email = token_data.get("email")
-        if email == "aniruddhap626@gmail.com":
+        if email == settings.BOSS_ADMIN_EMAIL:
             return True
 
         user_id = token_data.get("sub") or token_data.get("id")
         if user_id and db:
             u = db.query(User).filter(User.id == int(user_id)).first()
-            if u and u.email == "aniruddhap626@gmail.com":
+            if u and u.email == settings.BOSS_ADMIN_EMAIL:
                 return True
 
         raise HTTPException(status_code=403, detail="Access Denied: Super Admin (Boss) privileges required.")
@@ -300,12 +296,11 @@ def verify_boss_admin_access(
 
 @app.delete("/api/admin/delete-user/{target_email}", tags=["boss-admin"])
 def delete_test_user(
-    target_email: str, 
-    boss_email: str = Header(..., description="Boss authorization required"),
+    target_email: str,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    if boss_email != "aniruddhap626@gmail.com":
-        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
+    verify_boss_admin_access(request, db=db)
         
     user = db.query(User).filter(User.email == target_email).first()
     if not user:
@@ -366,24 +361,22 @@ def search_users_for_admin(
     Accessible by Boss Admin or authenticated Admin.
     """
     auth_header = request.headers.get("authorization") if request else None
-    req_boss_email = (request.headers.get("boss-email") or request.headers.get("x-boss-email")) if request else None
-    is_boss = boss_email == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
-
-    if not is_boss:
-        if not auth_header or not auth_header.startswith("Bearer "):
-            raise HTTPException(status_code=403, detail="Administrative privileges required.")
-        token = auth_header.split(" ")[1]
-        try:
-            from app.core.security import decode_access_token
-            token_data = decode_access_token(token)
-            user_id = token_data.get("sub") or token_data.get("id")
-            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
-            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
-                raise HTTPException(status_code=403, detail="Administrative privileges required.")
-        except HTTPException:
-            raise
-        except Exception:
+    if not auth_header or not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=403, detail="Administrative privileges required.")
+    token = auth_header.split(" ")[1]
+    try:
+        from app.core.security import decode_access_token
+        token_data = decode_access_token(token)
+        if not token_data:
             raise HTTPException(status_code=403, detail="Invalid authorization token.")
+        user_id = token_data.get("sub") or token_data.get("id")
+        user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
+        if not user or not user.is_active or (user.role != UserRole.ADMIN and user.email != settings.BOSS_ADMIN_EMAIL):
+            raise HTTPException(status_code=403, detail="Administrative privileges required.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid authorization token.")
 
     query = db.query(User).filter(User.is_active == True)
     if q and q.strip():
@@ -702,26 +695,26 @@ def update_tournament_status_admin(
     Restricted to super admin (aniruddhap626@gmail.com) or authenticated admin token.
     """
     auth_header = request.headers.get("authorization")
-    req_boss_email = request.headers.get("boss-email")
-    is_boss = boss_email == "aniruddhap626@gmail.com" or req_boss_email == "aniruddhap626@gmail.com"
-
-    if not is_boss:
-        if not auth_header or not auth_header.startswith("Bearer "):
-            raise HTTPException(
-                status_code=403,
-                detail="Access Denied: Super Admin or Admin authorization required.",
-            )
-        token = auth_header.split(" ")[1]
-        try:
-            from app.core.security import decode_access_token
-            from app.models.user import User, UserRole
-            token_data = decode_access_token(token)
-            user_id = token_data.get("sub")
-            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
-            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
-                raise HTTPException(status_code=403, detail="Access Denied: Admin authorization required.")
-        except Exception:
+    if not auth_header or not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=403,
+            detail="Access Denied: Super Admin or Admin authorization required.",
+        )
+    token = auth_header.split(" ")[1]
+    try:
+        from app.core.security import decode_access_token
+        from app.models.user import User, UserRole
+        token_data = decode_access_token(token)
+        if not token_data:
             raise HTTPException(status_code=403, detail="Access Denied: Invalid or expired token.")
+        user_id = token_data.get("sub") or token_data.get("id")
+        user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
+        if not user or not user.is_active or (user.role != UserRole.ADMIN and user.email != settings.BOSS_ADMIN_EMAIL):
+            raise HTTPException(status_code=403, detail="Access Denied: Admin authorization required.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=403, detail="Access Denied: Invalid or expired token.")
 
     from app.models.tournament import Tournament
     status_str = payload.status.strip().upper()

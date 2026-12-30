@@ -155,12 +155,15 @@ def test_dynamic_tournament_format_and_registration():
     assert updated["team_size"] == 3
 
     # 5. Admin Dossier / Registrations Listing contains team & custom responses
+    boss_token = create_access_token(
+        subject=str(admin.id),
+        claims={"role": "admin", "email": "aniruddhap626@gmail.com"},
+    )
     admin_roster_res = client.get(
         "/api/admin/registrations",
         params={"tournament_id": tourney_id},
         headers={
-            "Authorization": f"Bearer {admin_token}",
-            "boss-email": "aniruddhap626@gmail.com",
+            "Authorization": f"Bearer {boss_token}",
         },
     )
     assert admin_roster_res.status_code == 200, admin_roster_res.text

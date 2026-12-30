@@ -13,9 +13,11 @@ Endpoints:
 
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import or_
 
 from app.db.session import get_db
@@ -37,6 +39,10 @@ from app.core.email import send_otp_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
+# Track failed OTP verification attempts per email to prevent distributed brute-force
+_otp_failed_attempts: Dict[str, int] = {}
+MAX_OTP_ATTEMPTS = 5
+
 
 def mock_send_otp_email(email: str, otp_code: str, name: Optional[str] = None) -> None:
     """
@@ -53,10 +59,12 @@ def mock_send_otp_email(email: str, otp_code: str, name: Optional[str] = None) -
     description=(
         "Accepts Name, Email, WhatsApp, Game ID, and Password. "
         "Hashes the password, saves user as is_verified=False, generates a 6-digit OTP, "
-        "stores it in the database, and dispatches an HTML verification email via Gmail SMTP in background."
+        "stores it in the database, and dispatches an HTML verification email in background."
     ),
 )
+@limiter.limit("10/minute")
 def signup(
+    request: Request,
     payload: SignupRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -128,7 +136,14 @@ def signup(
         is_active=True,
     )
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email, username, or WhatsApp number is already registered.",
+        )
     db.refresh(new_user)
 
     # 6. Generate 6-digit OTP code
@@ -169,7 +184,9 @@ def signup(
     summary="Verify account using 6-digit OTP",
     description="Validates OTP code against the database and sets is_verified=True on the user's account.",
 )
+@limiter.limit("10/minute")
 def verify_otp(
+    request: Request,
     payload: OTPVerifyRequest,
     db: Session = Depends(get_db),
 ) -> OTPVerifyResponse:
@@ -205,6 +222,19 @@ def verify_otp(
     )
 
     if not otp_record:
+        attempts = _otp_failed_attempts.get(payload.email, 0) + 1
+        _otp_failed_attempts[payload.email] = attempts
+        if attempts >= MAX_OTP_ATTEMPTS:
+            db.query(OTPVerification).filter(
+                OTPVerification.email == payload.email,
+                OTPVerification.is_used == False,
+            ).update({"is_used": True})
+            db.commit()
+            _otp_failed_attempts.pop(payload.email, None)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many invalid OTP attempts. Please request a new verification code.",
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid OTP code or verification expired.",
@@ -220,6 +250,7 @@ def verify_otp(
     # 4. Mark OTP as used and user as verified
     otp_record.is_used = True
     user.is_verified = True
+    _otp_failed_attempts.pop(payload.email, None)
 
     db.commit()
     db.refresh(user)
@@ -240,6 +271,7 @@ def verify_otp(
         "Verifies credentials and returns a signed JWT containing user's id and role."
     ),
 )
+@limiter.limit("15/minute")
 async def login_user(
     request: Request,
     db: Session = Depends(get_db),
@@ -277,21 +309,26 @@ async def login_user(
             detail="Email/WhatsApp and password are required.",
         )
 
-    # Step 1: Look up user by Email OR WhatsApp number (or username)
-    user = (
-        db.query(User)
-        .filter(
-            or_(
-                User.email == identifier,
-                User.whatsapp_number == identifier,
-                User.username == identifier,
+    # Step 1 & 2: Offload synchronous DB lookup and CPU-bound bcrypt check to threadpool
+    def _authenticate_sync() -> Optional[User]:
+        found = (
+            db.query(User)
+            .filter(
+                or_(
+                    User.email == identifier,
+                    User.whatsapp_number == identifier,
+                    User.username == identifier,
+                )
             )
+            .first()
         )
-        .first()
-    )
+        if not found or not verify_password(password, found.hashed_password):
+            return None
+        return found
 
-    # Step 2: Validate user existence and password hash
-    if not user or not verify_password(password, user.hashed_password):
+    user = await run_in_threadpool(_authenticate_sync)
+
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials. Please verify your email/WhatsApp and password.",
@@ -337,7 +374,7 @@ async def login_user(
     summary="Player Registration",
     description="Registers new player strictly as role='player' with IP-based rate limiting.",
 )
-@limiter.limit("3/minute")
+@limiter.limit("10/minute")
 def register_user(
     request: Request,
     payload: UserCreate,
@@ -395,7 +432,14 @@ def register_user(
     )
 
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email, username, or WhatsApp number is already registered.",
+        )
     db.refresh(new_user)
 
     # Generate and store OTP
@@ -426,9 +470,11 @@ def register_user(
     response_model=SignupResponse,
     status_code=status.HTTP_200_OK,
     summary="Resend Account Verification OTP",
-    description="Generates a new 6-digit OTP code and dispatches it in background via Gmail SMTP.",
+    description="Generates a new 6-digit OTP code and dispatches it in background.",
 )
+@limiter.limit("5/minute")
 def resend_otp(
+    request: Request,
     payload: OTPVerifyRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),

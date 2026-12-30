@@ -162,7 +162,15 @@ def test_queries_with_test_data():
         print(f"✓ GET /api/tournaments/ succeeded with {len(data_tourneys)} tournaments!")
 
         # B. Boss Admin Tournaments Query
-        res_boss_tourneys = client.get("/api/admin/tournaments", headers={"boss-email": "aniruddhap626@gmail.com"})
+        from app.core.security import create_access_token
+        boss_token = create_access_token(
+            subject=str(boss.id),
+            claims={"role": "admin", "email": boss.email},
+        )
+        res_boss_tourneys = client.get(
+            "/api/admin/tournaments",
+            headers={"Authorization": f"Bearer {boss_token}"},
+        )
         assert res_boss_tourneys.status_code == 200, f"Expected 200, got {res_boss_tourneys.status_code}: {res_boss_tourneys.text}"
         data_boss_tourneys = res_boss_tourneys.json()
         assert isinstance(data_boss_tourneys, list)
@@ -170,7 +178,7 @@ def test_queries_with_test_data():
         print(f"✓ GET /api/admin/tournaments succeeded with {len(data_boss_tourneys)} tournaments!")
 
         # C. Boss Admin Registrations Query (Razorpay Ledger)
-        res_regs = client.get("/api/admin/registrations", headers={"boss-email": "aniruddhap626@gmail.com"})
+        res_regs = client.get("/api/admin/registrations", headers={"Authorization": f"Bearer {boss_token}"})
         assert res_regs.status_code == 200, f"Expected 200, got {res_regs.status_code}: {res_regs.text}"
         data_regs = res_regs.json()
         assert isinstance(data_regs, list)
@@ -178,7 +186,7 @@ def test_queries_with_test_data():
         print(f"✓ GET /api/admin/registrations succeeded with {len(data_regs)} registrations!")
 
         # D. Boss Admin Staff Overview
-        res_staff = client.get("/api/admin/staff-overview", headers={"boss-email": "aniruddhap626@gmail.com"})
+        res_staff = client.get("/api/admin/staff-overview", headers={"Authorization": f"Bearer {boss_token}"})
         assert res_staff.status_code == 200, f"Expected 200, got {res_staff.status_code}: {res_staff.text}"
         data_staff = res_staff.json()
         assert "admins" in data_staff

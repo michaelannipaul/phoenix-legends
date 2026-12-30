@@ -979,26 +979,9 @@ def update_tournament(
 def patch_tournament_status(
     tournament_id: int,
     payload: TournamentStatusUpdate,
-    request: Request,
     db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
 ):
-    boss_email = request.headers.get("boss-email")
-    auth_header = request.headers.get("authorization")
-    is_boss = boss_email == "aniruddhap626@gmail.com"
-    if not is_boss:
-        if not auth_header or not auth_header.startswith("Bearer "):
-            raise HTTPException(status_code=403, detail="Admin authorization required")
-        token = auth_header.split(" ")[1]
-        try:
-            from app.core.security import decode_access_token
-            from app.models.user import User, UserRole
-            token_data = decode_access_token(token)
-            user_id = token_data.get("sub")
-            user = db.query(User).filter(User.id == int(user_id)).first() if user_id else None
-            if not user or (user.role != UserRole.ADMIN and user.email != "aniruddhap626@gmail.com"):
-                raise HTTPException(status_code=403, detail="Admin authorization required")
-        except Exception:
-            raise HTTPException(status_code=403, detail="Invalid authorization token")
 
     tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
     if not tournament:

@@ -192,7 +192,7 @@ def send_otp_email(recipient_email: str, otp_code: str, recipient_name: Optional
     }
 
     try:
-        response = requests.post(url, json=payload, headers=headers)
+        response = requests.post(url, json=payload, headers=headers, timeout=10)
         response.raise_for_status()
         logger.info(f"[EMAIL SERVICE] Brevo HTTP email successfully delivered to {recipient_email}")
         return True

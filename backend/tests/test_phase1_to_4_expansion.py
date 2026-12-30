@@ -136,7 +136,7 @@ def test_websocket_rate_limiting(client, db_session):
     user, token = create_test_user(db_session, "ws_rate_limit_user@phoenix.gg")
     with client.websocket_connect(f"/api/chat/ws/{user.id}?token={token}") as websocket:
         init_data = websocket.receive_json()
-        assert init_data["type"] == "init"
+        assert init_data["type"] in ("init", "presence")
 
         # Rapidly send 6 messages
         disconnected = False

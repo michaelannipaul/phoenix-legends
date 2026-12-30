@@ -85,18 +85,9 @@ def require_boss_admin(
     db: Session = Depends(get_db),
 ) -> User:
     """
-    Dependency that enforces Boss Admin (Super Admin) privileges strictly.
+    Dependency that enforces Boss Admin (Super Admin) privileges strictly via signed JWT.
     Regular 'admin' and 'executive' accounts MUST receive HTTP 403 Forbidden.
-    Verifies:
-      1. Direct header: 'boss-email' or 'x-boss-email' == settings.BOSS_ADMIN_EMAIL
-      2. Bearer JWT: token resolving to active user with email == settings.BOSS_ADMIN_EMAIL
     """
-    boss_email = request.headers.get("boss-email") or request.headers.get("x-boss-email")
-    if boss_email == settings.BOSS_ADMIN_EMAIL:
-        boss_user = db.query(User).filter(User.email == settings.BOSS_ADMIN_EMAIL).first()
-        if boss_user:
-            return boss_user
-
     auth_header = request.headers.get("authorization")
     jwt_token = token
     if not jwt_token and auth_header and auth_header.startswith("Bearer "):
@@ -160,15 +151,8 @@ def require_admin(
     """
     Dependency that enforces Administrator privileges with LIVE Database Role Verification.
     Validates token signature/expiration, resolves the User from the database, and ensures
-    their current live role in the DB is 'admin' (or super admin aniruddhap626@gmail.com).
-    Also honors the boss-email header for super admin requests.
+    their current live role in the DB is 'admin' (or super admin).
     """
-    boss_email = request.headers.get("boss-email") or request.headers.get("x-boss-email")
-    if boss_email == "aniruddhap626@gmail.com":
-        boss_user = db.query(User).filter(User.email == "aniruddhap626@gmail.com").first()
-        if boss_user:
-            return boss_user
-
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

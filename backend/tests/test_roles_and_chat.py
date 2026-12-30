@@ -131,6 +131,11 @@ def test_signup_role_assignment(client):
         assert marcus_user is not None
         assert marcus_user.role == UserRole.PLAYER
 
+        # Mark test users as OTP-verified for subsequent login/RBAC/chat tests
+        for u in (admin_user, exec_user, kyle_user, marcus_user):
+            u.is_verified = True
+        db.commit()
+
 
 def test_login_preserves_assigned_role_in_jwt(client):
     """
@@ -166,6 +171,9 @@ def test_rbac_admin_vs_executive_endpoints(client):
     - require_admin: allowed for Admin, forbidden (403) for Executive and Player.
     - require_executive: allowed for Admin and Executive, forbidden (403) for Player.
     """
+    from app.main import app
+    app.state.limiter._storage.reset()
+
     # Obtain tokens
     admin_token = client.post("/api/auth/login", json={
         "email": "sarah.admin@phoenixlegends.gg",
@@ -310,6 +318,9 @@ def test_realtime_chat_websocket(client):
     """
     Test 4: Real-time chat WebSocket connection with mandatory authentication and message broadcasting.
     """
+    from app.main import app
+    app.state.limiter._storage.reset()
+
     # 0. Acquire valid user tokens
     login1 = client.post(
         "/api/auth/login",
@@ -333,16 +344,21 @@ def test_realtime_chat_websocket(client):
         # Starlette testclient raises WebSocketDisconnect or closed exception
         assert "1008" in str(e) or "WebSocketDisconnect" in str(type(e))
 
+    def _recv_until(ws, expected_type: str):
+        for _ in range(10):
+            frame = ws.receive_json()
+            if frame.get("type") == expected_type:
+                return frame
+        raise AssertionError(f"Never received frame of type '{expected_type}'")
+
     # 2. Connect authenticated clients
     with client.websocket_connect(f"/api/chat/ws/{user1_id}?token={token1}") as ws1:
         # Receive init payload
-        init_data = ws1.receive_json()
-        assert init_data["type"] == "init"
+        init_data = _recv_until(ws1, "init")
         assert "history" in init_data
 
         with client.websocket_connect(f"/api/chat/ws/{user2_id}?token={token2}") as ws2:
-            init_data2 = ws2.receive_json()
-            assert init_data2["type"] == "init"
+            _recv_until(ws2, "init")
 
             # Client 1 sends a message
             ws1.send_json({
@@ -352,14 +368,12 @@ def test_realtime_chat_websocket(client):
             })
 
             # Client 1 receives broadcast
-            msg1 = ws1.receive_json()
-            assert msg1["type"] == "message"
+            msg1 = _recv_until(ws1, "message")
             assert msg1["message"] == "GG! What a goal from midfield!"
             assert "timestamp" in msg1
 
             # Client 2 receives the broadcast in real-time
-            msg2 = ws2.receive_json()
-            assert msg2["type"] == "message"
+            msg2 = _recv_until(ws2, "message")
             assert msg2["message"] == "GG! What a goal from midfield!"
 
     # 3. Check REST endpoints

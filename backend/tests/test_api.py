@@ -108,6 +108,14 @@ def test_auth_registration_and_login(client):
     assert dup_res.status_code == 400
     assert "already in use" in dup_res.json()["detail"]
 
+    # Mark player as OTP-verified in DB before login
+    from app.models.user import User
+    db_sess = TestingSessionLocal()
+    u = db_sess.query(User).filter(User.email == "striker@phoenixlegends.gg").first()
+    u.is_verified = True
+    db_sess.commit()
+    db_sess.close()
+
     # Login with JSON payload (Next.js format)
     login_payload = {
         "username_or_email": "fc_striker",
@@ -133,6 +141,14 @@ def test_admin_rbac_and_tournament_creation(client):
         "secret_role_code": "admin@phoenix_legends",
     }
     client.post("/api/auth/signup", json=admin_reg)
+
+    # Mark admin as OTP-verified in DB before login
+    from app.models.user import User
+    db_sess = TestingSessionLocal()
+    au = db_sess.query(User).filter(User.email == "admin@phoenixlegends.gg").first()
+    au.is_verified = True
+    db_sess.commit()
+    db_sess.close()
 
     # Login as Admin
     admin_login = client.post(
@@ -183,7 +199,7 @@ def test_admin_rbac_and_tournament_creation(client):
     created_t = res_admin.json()
     assert created_t["title"] == "Phoenix FC Champions Cup"
     assert created_t["game_type"] == "FC"
-    assert created_t["status"] == "upcoming"
+    assert created_t["status"] == "UPCOMING"
 
     # Also create a PES tournament with entry fee
     pes_payload = {
@@ -226,7 +242,7 @@ def test_tournament_query_and_filtering(client):
     res_status = client.get("/api/tournaments/?status=upcoming")
     assert res_status.status_code == 200
     for t in res_status.json():
-        assert t["status"] == "upcoming"
+        assert t["status"] == "UPCOMING"
 
 
 def test_player_tournament_registration(client):
