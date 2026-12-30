@@ -328,8 +328,23 @@ def test_player_tournament_registration(client):
     t_updated = next(t for t in updated_list if t["id"] == free_tournament["id"])
     assert t_updated["registered_players_count"] == 1
 
-    # 5. Test roster document endpoint (JSON & CSV)
-    doc_res = client.get(f"/api/tournaments/{free_tournament['id']}/roster-document?format=json")
+    # 5. Test roster document endpoint (Admin-only JSON & CSV)
+    assert client.get(f"/api/tournaments/{free_tournament['id']}/roster-document?format=json").status_code == 401
+    assert client.get(
+        f"/api/tournaments/{free_tournament['id']}/roster-document?format=json",
+        headers=player_headers,
+    ).status_code == 403
+
+    admin_login = client.post(
+        "/api/auth/login",
+        json={"username_or_email": "phoenix_admin", "password": "AdminSuperPass2026!"},
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {admin_login['access_token']}"}
+
+    doc_res = client.get(
+        f"/api/tournaments/{free_tournament['id']}/roster-document?format=json",
+        headers=admin_headers,
+    )
     assert doc_res.status_code == 200
     doc_data = doc_res.json()
     assert doc_data["tournament"]["id"] == free_tournament["id"]
@@ -337,7 +352,10 @@ def test_player_tournament_registration(client):
     assert doc_data["competitors"][0]["player_name"] == "Alex Striker"
     assert doc_data["competitors"][0]["game_name"] == "PhoenixBlade"
 
-    csv_res = client.get(f"/api/tournaments/{free_tournament['id']}/roster-document?format=csv")
+    csv_res = client.get(
+        f"/api/tournaments/{free_tournament['id']}/roster-document?format=csv",
+        headers=admin_headers,
+    )
     assert csv_res.status_code == 200
     assert "text/csv" in csv_res.headers["content-type"]
     assert "Alex Striker" in csv_res.text
