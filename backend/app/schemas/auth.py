@@ -4,7 +4,7 @@ Pydantic Schemas for Authentication and JWT Tokens.
 Structures credentials payloads and JWT token deliverables.
 """
 
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, model_validator
 from app.models.user import UserRole
 from app.schemas.user import UserResponse
@@ -19,7 +19,9 @@ class SignupRequest(BaseModel):
     email: EmailStr = Field(..., description="Player email address", examples=["alex@phoenixlegends.gg"])
     whatsapp: Optional[str] = Field(None, max_length=30, description="WhatsApp contact number", examples=["+1234567890"])
     whatsapp_number: Optional[str] = Field(None, max_length=30, description="WhatsApp contact number alias", examples=["+1234567890"])
-    game_id: Optional[str] = Field(None, min_length=2, max_length=100, description="PSN ID, Xbox Gamertag, or Steam ID", examples=["PSN: PhoenixStriker"])
+    game_id: Optional[str] = Field(None, min_length=2, max_length=100, description="Primary PSN ID, Xbox Gamertag, EA ID, or Konami ID", examples=["PSN: PhoenixStriker"])
+    primary_game: Optional[str] = Field(None, max_length=20, description="Primary game key: 'fc', 'pes', or 'both'")
+    game_profiles: Optional[Dict[str, Any]] = Field(None, description="Optional per-game IDs and stats keyed by 'fc' and/or 'pes'")
     password: str = Field(..., min_length=6, max_length=128, description="Account password")
     role: Optional[UserRole] = Field(default=UserRole.PLAYER, description="Account role ('player', 'executive', or 'admin')")
     username: Optional[str] = Field(None, max_length=50, description="Optional username handle")
@@ -67,7 +69,14 @@ class SignupRequest(BaseModel):
 
     @property
     def resolved_game_id(self) -> str:
-        return self.game_id or "N/A"
+        if self.game_id and self.game_id.strip():
+            return self.game_id.strip()
+        if isinstance(self.game_profiles, dict):
+            for key in ("fc", "pes"):
+                entry = self.game_profiles.get(key)
+                if isinstance(entry, dict) and str(entry.get("game_id") or "").strip():
+                    return str(entry["game_id"]).strip()
+        return "N/A"
 
 
 class SignupResponse(BaseModel):

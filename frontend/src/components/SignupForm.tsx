@@ -48,7 +48,9 @@ export const SignupForm: React.FC<SignupFormProps> = ({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
-  const [gameId, setGameId] = useState("");
+  const [primaryGame, setPrimaryGame] = useState<"fc" | "pes" | "both">("fc");
+  const [fcGameId, setFcGameId] = useState("");
+  const [pesGameId, setPesGameId] = useState("");
   const [password, setPassword] = useState("");
   const [secretRoleCode, setSecretRoleCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -111,10 +113,12 @@ export const SignupForm: React.FC<SignupFormProps> = ({
     }
 
     // 4. Game ID validation
-    if (!gameId.trim()) {
-      newErrors.game_id = "Game ID / Gamertag is required.";
-    } else if (gameId.trim().length < 2) {
-      newErrors.game_id = "Game ID must be at least 2 characters.";
+    if (primaryGame === "fc" && !fcGameId.trim()) {
+      newErrors.game_id = "EA Sports FC ID / UID is required.";
+    } else if (primaryGame === "pes" && !pesGameId.trim()) {
+      newErrors.game_id = "eFootball (PES) Konami / Owner ID is required.";
+    } else if (primaryGame === "both" && (!fcGameId.trim() || !pesGameId.trim())) {
+      newErrors.game_id = "Please enter both your EA FC ID and eFootball Konami ID.";
     }
 
     // 5. Password validation
@@ -144,11 +148,25 @@ export const SignupForm: React.FC<SignupFormProps> = ({
     setErrors({});
 
     try {
+      const gameProfilesPayload: Record<string, { game_id: string }> = {};
+      if ((primaryGame === "fc" || primaryGame === "both") && fcGameId.trim()) {
+        gameProfilesPayload.fc = { game_id: fcGameId.trim() };
+      }
+      if ((primaryGame === "pes" || primaryGame === "both") && pesGameId.trim()) {
+        gameProfilesPayload.pes = { game_id: pesGameId.trim() };
+      }
+      const primaryId =
+        primaryGame === "pes"
+          ? pesGameId.trim()
+          : fcGameId.trim() || pesGameId.trim();
+
       await signup({
         name: name.trim(),
         email: email.trim().toLowerCase(),
         whatsapp: whatsapp.trim(),
-        game_id: gameId.trim(),
+        game_id: primaryId,
+        primary_game: primaryGame,
+        game_profiles: gameProfilesPayload,
         password,
         secret_role_code: secretRoleCode.trim() || undefined,
         captcha_token: captchaToken,
@@ -365,33 +383,99 @@ export const SignupForm: React.FC<SignupFormProps> = ({
             )}
           </div>
 
-          {/* Game ID */}
-          <div>
-            <label
-              htmlFor="signup-game-id"
-              className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-1.5"
-            >
-              Game ID (PSN / Xbox / Steam) *
-            </label>
-            <div className="relative">
-              <Gamepad2 className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
-              <input
-                id="signup-game-id"
-                type="text"
-                value={gameId}
-                onChange={(e) => {
-                  setGameId(e.target.value);
-                  if (errors.game_id)
-                    setErrors((prev) => ({ ...prev, game_id: undefined }));
-                }}
-                placeholder="PSN: PhoenixStriker99"
-                className={`w-full bg-[#121215] text-white pl-10 pr-4 py-2.5 rounded-lg border text-sm transition-all focus:outline-none ${
-                  errors.game_id
-                    ? "border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/40 focus:shadow-[0_0_15px_rgba(239,68,68,0.3)]"
-                    : "border-[#23232a] focus:border-[#ff5500] focus:ring-2 focus:ring-[#ff5500]/40 focus:shadow-[0_0_15px_rgba(255,85,0,0.3)]"
-                }`}
-              />
+          {/* Games & Game IDs */}
+          <div className="space-y-3 rounded-xl border border-[#23232a] bg-[#101014] p-3.5">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider">
+                Which Game(s) Do You Play? *
+              </label>
+              <span className="text-[10px] text-neutral-500">You can add more later</span>
             </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: "fc", label: "EA Sports FC" },
+                  { key: "pes", label: "eFootball (PES)" },
+                  { key: "both", label: "Both FC & PES" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    setPrimaryGame(opt.key);
+                    if (errors.game_id) setErrors((prev) => ({ ...prev, game_id: undefined }));
+                  }}
+                  className={`py-2 px-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                    primaryGame === opt.key
+                      ? "bg-[#ff5500]/20 border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.25)]"
+                      : "bg-[#16161d] border-[#262632] text-neutral-400 hover:text-white"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {(primaryGame === "fc" || primaryGame === "both") && (
+              <div>
+                <label
+                  htmlFor="signup-fc-game-id"
+                  className="block text-[11px] font-semibold text-cyan-300 uppercase tracking-wider mb-1"
+                >
+                  EA Sports FC ID / UID *
+                </label>
+                <div className="relative">
+                  <Gamepad2 className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
+                  <input
+                    id="signup-fc-game-id"
+                    type="text"
+                    value={fcGameId}
+                    onChange={(e) => {
+                      setFcGameId(e.target.value);
+                      if (errors.game_id) setErrors((prev) => ({ ...prev, game_id: undefined }));
+                    }}
+                    placeholder="e.g. PhoenixFC99 or 53755882867"
+                    className={`w-full bg-[#121215] text-white pl-10 pr-4 py-2.5 rounded-lg border text-sm transition-all focus:outline-none ${
+                      errors.game_id
+                        ? "border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/40"
+                        : "border-[#23232a] focus:border-[#ff5500] focus:ring-2 focus:ring-[#ff5500]/40"
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {(primaryGame === "pes" || primaryGame === "both") && (
+              <div>
+                <label
+                  htmlFor="signup-pes-game-id"
+                  className="block text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1"
+                >
+                  eFootball (PES) Konami / Owner ID *
+                </label>
+                <div className="relative">
+                  <Gamepad2 className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
+                  <input
+                    id="signup-pes-game-id"
+                    type="text"
+                    value={pesGameId}
+                    onChange={(e) => {
+                      setPesGameId(e.target.value);
+                      if (errors.game_id) setErrors((prev) => ({ ...prev, game_id: undefined }));
+                    }}
+                    placeholder="e.g. ASAA-123-456-789"
+                    className={`w-full bg-[#121215] text-white pl-10 pr-4 py-2.5 rounded-lg border text-sm transition-all focus:outline-none ${
+                      errors.game_id
+                        ? "border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/40"
+                        : "border-[#23232a] focus:border-[#ff5500] focus:ring-2 focus:ring-[#ff5500]/40"
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
             {errors.game_id && (
               <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
                 <AlertCircle className="w-3 h-3" /> {errors.game_id}

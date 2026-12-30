@@ -37,6 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, 
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import func
 
 from app.db.session import get_db
@@ -537,6 +538,29 @@ def register_for_tournament(
     )
 
     db.add(new_registration)
+
+    # Auto-link/sync game_profiles[game_key] if player hasn't linked this game yet
+    raw_game_type = getattr(tournament, "game_type", None) or getattr(tournament, "game", None)
+    game_str = (raw_game_type.value if hasattr(raw_game_type, "value") else str(raw_game_type or "")).lower()
+    t_game_key = "pes" if ("pes" in game_str or "efootball" in game_str or "konami" in game_str) else ("fc" if ("fc" in game_str or "fifa" in game_str) else None)
+    if t_game_key and submitted_game_id:
+        db_user = db.query(User).filter(User.id == current_user.id).first()
+        if db_user:
+            profiles = dict(db_user.game_profiles or {})
+            existing_gp = dict(profiles.get(t_game_key) or {})
+            if not existing_gp.get("game_id"):
+                existing_gp["game_id"] = submitted_game_id
+                if submitted_team_name or submitted_game_name:
+                    existing_gp.setdefault("team_name", submitted_team_name or submitted_game_name)
+                if t_game_key == "fc" and submitted_ovr:
+                    existing_gp.setdefault("ovr", submitted_ovr)
+                elif t_game_key == "pes" and submitted_ovr and submitted_ovr > 150:
+                    existing_gp.setdefault("collective_strength", submitted_ovr)
+                existing_gp["updated_at"] = datetime.now(timezone.utc).isoformat()
+                profiles[t_game_key] = existing_gp
+                db_user.game_profiles = profiles
+                flag_modified(db_user, "game_profiles")
+
     db.commit()
     db.refresh(new_registration)
 

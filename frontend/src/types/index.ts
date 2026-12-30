@@ -45,6 +45,18 @@ export type UserRole = "player" | "executive" | "admin";
 export type TournamentFormat = "Round Robin" | "Group Stage" | "Knockout";
 export type KnockoutFormat = "SINGLE_MATCH" | "HOME_AWAY";
 
+export interface GameProfileEntry {
+  game_id?: string | null;
+  team_name?: string | null;
+  ovr?: number | null;
+  collective_strength?: number | null;
+  division?: string | null;
+  playstyle?: string | null;
+  platform?: string | null;
+  team_screenshot?: string | null;
+  updated_at?: string | null;
+}
+
 export interface User {
   id: number;
   name?: string | null;
@@ -54,6 +66,15 @@ export interface User {
   whatsapp?: string | null;
   phone?: string | null;
   game_id?: string | null;
+  game_profiles?: {
+    fc?: GameProfileEntry;
+    pes?: GameProfileEntry;
+    [key: string]: GameProfileEntry | undefined;
+  };
+  identity_change_history?: string[];
+  bio?: string | null;
+  identity_edits_remaining?: number;
+  next_identity_edit_at?: string | null;
   role: UserRole;
   is_verified?: boolean;
   is_active: boolean;
@@ -297,11 +318,29 @@ export interface SignupPayload {
   email: string;
   whatsapp: string;
   game_id: string;
+  primary_game?: "fc" | "pes" | "both";
+  game_profiles?: {
+    fc?: GameProfileEntry;
+    pes?: GameProfileEntry;
+  };
   password: string;
   secret_role_code?: string;
   role?: UserRole;
   captcha_token?: string;
   captcha_answer?: string;
+}
+
+export interface UserGameProfilesUpdatePayload {
+  game: "fc" | "pes";
+  profile: GameProfileEntry;
+  bio?: string | null;
+}
+
+export interface UserIdentityUpdatePayload {
+  name?: string;
+  username?: string;
+  game_id?: string;
+  bio?: string | null;
 }
 
 export interface ChatMessage {

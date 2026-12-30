@@ -216,6 +216,32 @@ export const authApi = {
   },
 
   /**
+   * Update per-game credentials, stats (OVR, Collective Strength, Division, Playstyle), and Team SS.
+   */
+  async updateGameProfiles(payload: {
+    game: "fc" | "pes";
+    profile: Record<string, any>;
+    bio?: string | null;
+  }): Promise<User> {
+    const response = await apiClient.patch<User>("/auth/me/game-profiles", payload);
+    return response.data;
+  },
+
+  /**
+   * Update player identity (name, username, primary game_id, bio).
+   * Email and WhatsApp are permanently locked; identity edits are limited to 3 per 90 days.
+   */
+  async updateIdentity(payload: {
+    name?: string;
+    username?: string;
+    game_id?: string;
+    bio?: string | null;
+  }): Promise<User> {
+    const response = await apiClient.patch<User>("/auth/me/identity", payload);
+    return response.data;
+  },
+
+  /**
    * Legacy register endpoint.
    */
   async register(payload: RegisterPayload) {

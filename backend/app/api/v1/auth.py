@@ -22,6 +22,7 @@ from typing import Optional, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import or_, func
 
@@ -30,7 +31,13 @@ from app.api.deps import get_current_user
 from app.core.limiter import limiter
 from app.models.user import User, UserRole
 from app.models.otp import OTPVerification
-from app.schemas.user import UserRegisterRequest, UserResponse, UserCreate
+from app.schemas.user import (
+    UserRegisterRequest,
+    UserResponse,
+    UserCreate,
+    UserGameProfilesUpdate,
+    UserIdentityUpdate,
+)
 from app.schemas.auth import (
     SignupRequest,
     SignupResponse,
@@ -252,13 +259,35 @@ def signup(
         else:
             assigned_role = UserRole.PLAYER
 
-    # 6. Save User as verified & active immediately
+    # 6. Build per-game profiles dictionary (fc / pes)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    clean_game_profiles: dict = {}
+    if isinstance(payload.game_profiles, dict):
+        for gkey in ("fc", "pes"):
+            raw_entry = payload.game_profiles.get(gkey)
+            if isinstance(raw_entry, dict):
+                gid = str(raw_entry.get("game_id") or "").strip()
+                if gid:
+                    clean_game_profiles[gkey] = {
+                        "game_id": gid[:100],
+                        "team_name": str(raw_entry.get("team_name") or "").strip()[:100] or None,
+                        "updated_at": now_iso,
+                    }
+    elif payload.primary_game in ("fc", "pes") and payload.resolved_game_id != "N/A":
+        clean_game_profiles[payload.primary_game] = {
+            "game_id": payload.resolved_game_id,
+            "updated_at": now_iso,
+        }
+
+    # 7. Save User as verified & active immediately
     new_user = User(
         name=payload.name.strip(),
         username=resolved_username,
         email=clean_email,
         whatsapp_number=cleaned_phone,
         game_id=payload.resolved_game_id,
+        game_profiles=clean_game_profiles,
+        identity_change_history=[],
         hashed_password=hashed_pwd,
         role=assigned_role,
         is_verified=True,
@@ -630,3 +659,168 @@ def get_auth_me(
 ):
     db.refresh(current_user)
     return current_user
+
+
+@router.patch(
+    "/me/game-profiles",
+    response_model=UserResponse,
+    summary="Update player game credentials, stats, and team screenshot (FC / PES)",
+)
+def update_my_game_profiles(
+    payload: UserGameProfilesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    game_key = payload.game.strip().lower()
+    if game_key not in ("fc", "pes"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Supported game keys are 'fc' (EA Sports FC) and 'pes' (eFootball PES).",
+        )
+
+    entry = payload.profile
+    if entry.team_screenshot:
+        ss = entry.team_screenshot.strip()
+        if not ss.startswith("data:image/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Team screenshot must be a valid PNG, JPG, or WEBP image.",
+            )
+        if len(ss) > 2_200_000:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Team screenshot image is too large (max ~1.5 MB).",
+            )
+
+    db_user = db.query(User).filter(User.id == current_user.id).first()
+    if not db_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    profiles = dict(db_user.game_profiles or {})
+    existing = dict(profiles.get(game_key) or {})
+
+    merged = {
+        "game_id": (entry.game_id.strip() if entry.game_id else existing.get("game_id")),
+        "team_name": (entry.team_name.strip() if entry.team_name is not None else existing.get("team_name")),
+        "ovr": entry.ovr if entry.ovr is not None else existing.get("ovr"),
+        "collective_strength": (
+            entry.collective_strength
+            if entry.collective_strength is not None
+            else existing.get("collective_strength")
+        ),
+        "division": (entry.division.strip() if entry.division is not None else existing.get("division")),
+        "playstyle": (entry.playstyle.strip() if entry.playstyle is not None else existing.get("playstyle")),
+        "platform": (entry.platform.strip() if entry.platform is not None else existing.get("platform")),
+        "team_screenshot": (
+            entry.team_screenshot.strip()
+            if entry.team_screenshot is not None
+            else existing.get("team_screenshot")
+        ),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    # Clean empty strings to None
+    for k in ("game_id", "team_name", "division", "playstyle", "platform", "team_screenshot"):
+        if merged.get(k) == "":
+            merged[k] = None
+
+    profiles[game_key] = merged
+    db_user.game_profiles = profiles
+    flag_modified(db_user, "game_profiles")
+
+    if payload.bio is not None:
+        db_user.bio = payload.bio.strip() or None
+
+    # If user previously had "N/A" as legacy game_id, populate it from the newly linked game_id
+    if (not db_user.game_id or db_user.game_id == "N/A") and merged.get("game_id"):
+        db_user.game_id = merged["game_id"]
+
+    db.commit()
+    db.refresh(db_user)
+    return db_user
+
+
+@router.patch(
+    "/me/identity",
+    response_model=UserResponse,
+    summary="Update name, username, or primary gaming ID (max 3 changes per 90 days; email & phone locked)",
+)
+def update_my_identity(
+    payload: UserIdentityUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Strictly forbid changing email or phone/whatsapp
+    extras = payload.model_extra or {}
+    forbidden_keys = {"email", "whatsapp", "whatsapp_number", "phone", "phone_number"}
+    attempted_forbidden = [k for k in extras.keys() if k.lower() in forbidden_keys]
+    if attempted_forbidden:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email address and Phone / WhatsApp number are permanently locked and cannot be changed.",
+        )
+
+    db_user = db.query(User).filter(User.id == current_user.id).first()
+    if not db_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    new_name = payload.name.strip() if payload.name is not None else db_user.name
+    new_username = payload.username.strip() if payload.username is not None else db_user.username
+    new_game_id = payload.game_id.strip() if payload.game_id is not None else db_user.game_id
+
+    identity_changed = (
+        (payload.name is not None and new_name != (db_user.name or ""))
+        or (payload.username is not None and new_username != (db_user.username or ""))
+        or (payload.game_id is not None and new_game_id != (db_user.game_id or ""))
+    )
+
+    if identity_changed:
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=90)
+        recent_timestamps: list[str] = []
+        recent_dts: list[datetime] = []
+        for raw_ts in (db_user.identity_change_history or []):
+            try:
+                dt = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt >= cutoff:
+                    recent_timestamps.append(dt.isoformat())
+                    recent_dts.append(dt)
+            except Exception:
+                continue
+
+        if len(recent_dts) >= 3:
+            unlock_dt = min(recent_dts) + timedelta(days=90)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Identity edit limit reached (3 changes per 90 days). "
+                    f"Next change unlocks on {unlock_dt.strftime('%b %d, %Y')}."
+                ),
+            )
+
+        if payload.username is not None and new_username != (db_user.username or ""):
+            conflict = (
+                db.query(User)
+                .filter(func.lower(User.username) == new_username.lower(), User.id != db_user.id)
+                .first()
+            )
+            if conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Username '{new_username}' is already taken.",
+                )
+
+        db_user.name = new_name
+        db_user.username = new_username
+        db_user.game_id = new_game_id
+        recent_timestamps.append(now.isoformat())
+        db_user.identity_change_history = recent_timestamps
+        flag_modified(db_user, "identity_change_history")
+
+    if payload.bio is not None:
+        db_user.bio = payload.bio.strip() or None
+
+    db.commit()
+    db.refresh(db_user)
+    return db_user

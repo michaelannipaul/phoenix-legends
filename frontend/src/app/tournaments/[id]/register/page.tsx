@@ -116,14 +116,58 @@ export default function StandaloneRegisterPage() {
   }, [tournamentId]);
 
   useEffect(() => {
-    if (user) {
-      setName(user.name || "");
+    if (!user) return;
+    setName(user.name || "");
+    setWhatsappNumber(user.whatsapp_number || "");
+    setSquadName(user.name ? `${user.name}'s Squad` : "Phoenix All-Stars");
+
+    const rawGame = String(
+      tournament?.game_type || (tournament as any)?.game || ""
+    ).toLowerCase();
+    const tGameKey =
+      rawGame.includes("pes") || rawGame.includes("efootball")
+        ? "pes"
+        : rawGame.includes("fc") || rawGame.includes("fifa")
+        ? "fc"
+        : null;
+
+    if (tGameKey === "pes") {
+      const pesProfile = user.game_profiles?.pes;
+      if (pesProfile?.game_id) {
+        setGameId(pesProfile.game_id);
+        setGameName(pesProfile.team_name || user.username || user.name || "");
+        if (pesProfile.collective_strength) {
+          setOvrRating(String(pesProfile.collective_strength));
+        }
+      } else if (user.game_profiles?.fc?.game_id) {
+        // User has FC linked but not PES yet — do not wrongly pre-fill FC ID
+        setGameId("");
+        setGameName(user.username || user.name || "");
+      } else {
+        setGameId(user.game_id || "");
+        setGameName(user.username || user.name || "");
+      }
+    } else if (tGameKey === "fc") {
+      const fcProfile = user.game_profiles?.fc;
+      if (fcProfile?.game_id) {
+        setGameId(fcProfile.game_id);
+        setGameName(fcProfile.team_name || user.username || user.name || "");
+        if (fcProfile.ovr) {
+          setOvrRating(String(fcProfile.ovr));
+        }
+      } else if (user.game_profiles?.pes?.game_id) {
+        // User has PES linked but not FC yet — do not wrongly pre-fill PES ID
+        setGameId("");
+        setGameName(user.username || user.name || "");
+      } else {
+        setGameId(user.game_id || "");
+        setGameName(user.username || user.name || "");
+      }
+    } else {
       setGameId(user.game_id || "");
       setGameName(user.username || user.name || "");
-      setWhatsappNumber(user.whatsapp_number || "");
-      setSquadName(user.name ? `${user.name}'s Squad` : "Phoenix All-Stars");
     }
-  }, [user]);
+  }, [user, tournament]);
 
   if (loadingTourney) {
     return (
@@ -485,6 +529,31 @@ export default function StandaloneRegisterPage() {
                 {isCoop ? "Player 1 (Team Leader)" : "Solo Entrant"}
               </span>
             </div>
+
+            {user &&
+              tournament &&
+              (() => {
+                const rawG = String(
+                  tournament.game_type || (tournament as any).game || ""
+                ).toLowerCase();
+                const isPesT = rawG.includes("pes") || rawG.includes("efootball");
+                const isFcT = rawG.includes("fc") || rawG.includes("fifa");
+                if (isPesT && !user.game_profiles?.pes?.game_id && user.game_profiles?.fc?.game_id) {
+                  return (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-200">
+                      First <strong>eFootball (PES)</strong> tournament? Enter your Konami ID below — it will be saved to your profile automatically.
+                    </div>
+                  );
+                }
+                if (isFcT && !user.game_profiles?.fc?.game_id && user.game_profiles?.pes?.game_id) {
+                  return (
+                    <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/20 px-3 py-2 text-[11px] text-cyan-200">
+                      First <strong>EA Sports FC</strong> tournament? Enter your EA FC ID below — it will be saved to your profile automatically.
+                    </div>
+                  );
+                }
+                return null;
+              })()}
 
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-neutral-300 block">

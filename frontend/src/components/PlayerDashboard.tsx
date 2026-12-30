@@ -12,6 +12,7 @@ import {
   CaptainAssignment,
 } from "@/types";
 import TournamentRegistrationModal from "@/components/TournamentRegistrationModal";
+import PlayerProfileCard from "@/components/PlayerProfileCard";
 import {
   User,
   Gamepad2,
@@ -289,6 +290,14 @@ export const PlayerDashboard: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Player Community Profile Card & Multi-Game Credentials */}
+      {user && (
+        <PlayerProfileCard
+          user={user}
+          onUserUpdated={(updated) => updateUser(updated)}
+        />
+      )}
 
       {/* Franchise Captain Assignment High-Visibility Banner */}
       {captainAssignments.length > 0 && (

@@ -13,7 +13,7 @@ Supports:
 """
 
 import enum
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Enum
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Enum, JSON
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.db.session import Base
@@ -39,7 +39,20 @@ class User(Base):
         nullable=True,
         doc="Unique WhatsApp number for tournament coordination and alerts",
     )
-    game_id = Column(String(100), nullable=False, doc="PSN ID, Xbox Gamertag, or Steam ID")
+    game_id = Column(String(100), nullable=False, doc="Primary PSN ID, Xbox Gamertag, EA ID, or Konami ID")
+    game_profiles = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        doc="Per-game credentials and community stats keyed by 'fc', 'pes', etc.",
+    )
+    identity_change_history = Column(
+        JSON,
+        nullable=False,
+        default=list,
+        doc="UTC ISO timestamps of identity edits (name/username/game_id) for 3-per-90-days limit",
+    )
+    bio = Column(String(300), nullable=True, doc="Optional player community bio")
     hashed_password = Column(String(255), nullable=False)
     role = Column(
         Enum(UserRole, values_callable=lambda obj: [e.value for e in obj]),

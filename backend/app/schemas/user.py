@@ -4,10 +4,46 @@ Pydantic Schemas for User Validation and Serialization.
 Validates incoming registration/login payloads and sanitizes outgoing responses.
 """
 
-from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, computed_field
 from app.models.user import UserRole
+
+
+class GameProfileEntry(BaseModel):
+    """Per-game credentials & community card stats for FC or PES."""
+    game_id: Optional[str] = Field(None, max_length=100)
+    team_name: Optional[str] = Field(None, max_length=100)
+    ovr: Optional[int] = Field(None, ge=1, le=200)
+    collective_strength: Optional[int] = Field(None, ge=100, le=5000)
+    division: Optional[str] = Field(None, max_length=60)
+    playstyle: Optional[str] = Field(None, max_length=60)
+    platform: Optional[str] = Field(None, max_length=40)
+    team_screenshot: Optional[str] = Field(None, max_length=2_200_000)
+    updated_at: Optional[str] = None
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class UserGameProfilesUpdate(BaseModel):
+    """Update gaming stats/credentials for a specific game ('fc' or 'pes')."""
+    game: str = Field(..., min_length=2, max_length=20)
+    profile: GameProfileEntry
+    bio: Optional[str] = Field(None, max_length=300)
+
+
+class UserIdentityUpdate(BaseModel):
+    """
+    Update player identity fields (name, username, game_id, bio).
+    Email and WhatsApp/Phone are permanently locked and cannot be changed.
+    Name/Username/Game ID edits are limited to 3 times per 90 days.
+    """
+    name: Optional[str] = Field(None, min_length=2, max_length=100)
+    username: Optional[str] = Field(None, min_length=3, max_length=50)
+    game_id: Optional[str] = Field(None, min_length=2, max_length=100)
+    bio: Optional[str] = Field(None, max_length=300)
+
+    model_config = ConfigDict(extra="allow")
 
 
 class UserBase(BaseModel):
@@ -48,10 +84,48 @@ class UserResponse(BaseModel):
     email: EmailStr
     whatsapp_number: Optional[str] = None
     game_id: str
+    game_profiles: Dict[str, Any] = Field(default_factory=dict)
+    identity_change_history: List[str] = Field(default_factory=list)
+    bio: Optional[str] = None
     role: UserRole
     is_verified: bool = False
     is_active: bool = True
     created_at: datetime
+
+    @computed_field
+    @property
+    def identity_edits_remaining(self) -> int:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+        recent = 0
+        for raw_ts in (self.identity_change_history or []):
+            try:
+                dt = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt >= cutoff:
+                    recent += 1
+            except Exception:
+                continue
+        return max(0, 3 - recent)
+
+    @computed_field
+    @property
+    def next_identity_edit_at(self) -> Optional[str]:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+        recent_dts: List[datetime] = []
+        for raw_ts in (self.identity_change_history or []):
+            try:
+                dt = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt >= cutoff:
+                    recent_dts.append(dt)
+            except Exception:
+                continue
+        if len(recent_dts) < 3:
+            return None
+        oldest = min(recent_dts)
+        return (oldest + timedelta(days=90)).isoformat()
 
     model_config = ConfigDict(from_attributes=True)
 
