@@ -134,7 +134,7 @@ def test_admin_rbac_and_tournament_creation(client):
     # 1. Register an Admin user (with Captcha)
     import re
     cap = client.get("/api/auth/captcha").json()
-    cap_ans = "".join(re.findall(r">([A-Z0-9])</text>", cap["captcha_svg"]))
+    cap_ans = "".join(re.findall(r">([A-Za-z0-9])</text>", cap["captcha_svg"]))
     admin_reg = {
         "name": "Super Admin",
         "username": "phoenix_admin",

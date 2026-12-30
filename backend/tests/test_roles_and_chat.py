@@ -64,7 +64,7 @@ def test_signup_role_assignment(client):
     import re
     def _cap():
         c = client.get("/api/auth/captcha").json()
-        return c["captcha_token"], "".join(re.findall(r">([A-Z0-9])</text>", c["captcha_svg"]))
+        return c["captcha_token"], "".join(re.findall(r">([A-Za-z0-9])</text>", c["captcha_svg"]))
 
     # 1. Admin registration
     t1, a1 = _cap()

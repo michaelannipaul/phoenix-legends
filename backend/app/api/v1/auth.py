@@ -50,16 +50,19 @@ MAX_OTP_ATTEMPTS = 5
 
 # Track used captcha JTIs so a single solved captcha cannot be replayed
 _used_captcha_jtis: deque = deque(maxlen=5000)
-CAPTCHA_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CAPTCHA_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+CAPTCHA_LOWER = "abcdefghijkmnpqrstuvwxyz"
+CAPTCHA_DIGITS = "23456789"
+CAPTCHA_CHARS = CAPTCHA_UPPER + CAPTCHA_LOWER + CAPTCHA_DIGITS
 
 
 def _hash_captcha_answer(code: str) -> str:
-    return hashlib.sha256(f"{code.strip().upper()}:{settings.SECRET_KEY}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{code.strip()}:{settings.SECRET_KEY}".encode("utf-8")).hexdigest()
 
 
 def _generate_captcha_svg(code: str) -> str:
     """Render an anti-bot distorted SVG captcha with noise lines and rotated characters."""
-    width, height = 180, 56
+    width, height = 192, 56
     colors = ["#ff7722", "#38bdf8", "#facc15", "#34d399", "#fb7185"]
     noise_lines = []
     for _ in range(5):
@@ -76,12 +79,12 @@ def _generate_captcha_svg(code: str) -> str:
 
     chars_svg = []
     for idx, ch in enumerate(code):
-        x = 22 + idx * 30 + secrets.randbelow(6)
+        x = 18 + idx * 27 + secrets.randbelow(4)
         y = 36 + secrets.randbelow(7) - 3
         rot = secrets.randbelow(28) - 14
         col = colors[(idx + secrets.randbelow(len(colors))) % len(colors)]
         chars_svg.append(
-            f'<text x="{x}" y="{y}" fill="{col}" font-family="monospace" font-size="26" '
+            f'<text x="{x}" y="{y}" fill="{col}" font-family="monospace" font-size="25" '
             f'font-weight="900" transform="rotate({rot} {x} {y})">{ch}</text>'
         )
 
@@ -158,7 +161,16 @@ def _check_duplicate_email_and_phone(db: Session, email: str, raw_phone: Optiona
 )
 @limiter.limit("30/minute")
 def get_signup_captcha(request: Request):
-    code = "".join(secrets.choice(CAPTCHA_CHARS) for _ in range(5))
+    chars = [
+        secrets.choice(CAPTCHA_UPPER),
+        secrets.choice(CAPTCHA_UPPER),
+        secrets.choice(CAPTCHA_LOWER),
+        secrets.choice(CAPTCHA_LOWER),
+        secrets.choice(CAPTCHA_DIGITS),
+        secrets.choice(CAPTCHA_DIGITS),
+    ]
+    secrets.SystemRandom().shuffle(chars)
+    code = "".join(chars)
     jti = str(uuid.uuid4())
     token = create_access_token(
         subject="captcha",

@@ -92,9 +92,13 @@ def db():
 
 def _solve_captcha(client):
     cap = client.get("/api/auth/captcha").json()
-    chars = re.findall(r">([A-Z0-9])</text>", cap["captcha_svg"])
-    assert len(chars) == 5
-    return cap["captcha_token"], "".join(chars)
+    chars = re.findall(r">([A-Za-z0-9])</text>", cap["captcha_svg"])
+    assert len(chars) == 6
+    code = "".join(chars)
+    assert any(c.isupper() for c in code)
+    assert any(c.islower() for c in code)
+    assert any(c.isdigit() for c in code)
+    return cap["captcha_token"], code
 
 
 # =============================================================================
@@ -109,7 +113,7 @@ def test_signup_creates_unverified_user_and_stores_otp(client, db):
     """
     token, answer = _solve_captcha(client)
 
-    # Wrong captcha rejected
+    # Wrong-case captcha rejected (case-sensitive)
     bad_cap_res = client.post("/api/auth/signup", json={
         "name": "Marcus Rashford",
         "email": "rashford@phoenixlegends.gg",
@@ -117,7 +121,7 @@ def test_signup_creates_unverified_user_and_stores_otp(client, db):
         "game_id": "PSN: MRashford10",
         "password": "SecurePassword123!",
         "captcha_token": token,
-        "captcha_answer": "WRONG",
+        "captcha_answer": answer.swapcase(),
     })
     assert bad_cap_res.status_code == 400
     assert "captcha" in bad_cap_res.json()["detail"].lower()

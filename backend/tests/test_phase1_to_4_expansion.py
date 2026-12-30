@@ -101,7 +101,7 @@ def test_admin_and_exec_secret_key_from_env(client, db_session):
     import re
     def _cap():
         c = client.get("/api/auth/captcha").json()
-        return c["captcha_token"], "".join(re.findall(r">([A-Z0-9])</text>", c["captcha_svg"]))
+        return c["captcha_token"], "".join(re.findall(r">([A-Za-z0-9])</text>", c["captcha_svg"]))
 
     # Test Admin Signup with secret code
     t1, a1 = _cap()

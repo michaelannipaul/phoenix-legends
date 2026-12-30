@@ -499,7 +499,7 @@ export const SignupForm: React.FC<SignupFormProps> = ({
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-3">
-              <div className="rounded-lg border border-[#2b2b3a] bg-[#0d0d14] p-1 flex items-center justify-center min-w-[184px] min-h-[58px]">
+              <div className="rounded-lg border border-[#2b2b3a] bg-[#0d0d14] p-1 flex items-center justify-center min-w-[196px] min-h-[58px]">
                 {captchaSvg ? (
                   <div
                     dangerouslySetInnerHTML={{ __html: captchaSvg }}
@@ -515,14 +515,16 @@ export const SignupForm: React.FC<SignupFormProps> = ({
                 type="text"
                 required
                 autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 maxLength={10}
                 value={captchaAnswer}
                 onChange={(e) => {
-                  setCaptchaAnswer(e.target.value.toUpperCase());
+                  setCaptchaAnswer(e.target.value);
                   if (errors.captcha) setErrors((prev) => ({ ...prev, captcha: undefined }));
                 }}
-                placeholder="Enter code"
-                className={`w-full bg-[#121215] text-white px-3.5 py-2.5 rounded-lg border text-sm font-mono font-bold tracking-widest uppercase transition-all focus:outline-none focus:ring-2 ${
+                placeholder="Case-sensitive code"
+                className={`w-full bg-[#121215] text-white px-3.5 py-2.5 rounded-lg border text-sm font-mono font-bold tracking-widest transition-all focus:outline-none focus:ring-2 ${
                   errors.captcha
                     ? "border-red-500/70 focus:ring-red-500/30"
                     : "border-[#23232a] focus:border-[#ff5500] focus:ring-[#ff5500]/40"
