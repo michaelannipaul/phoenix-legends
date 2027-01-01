@@ -3227,9 +3227,14 @@ export const AdminDashboard: React.FC = () => {
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                             {Object.entries(r.custom_responses).map(([k, v]) => {
-                              const prettyLabel = k
-                                .replace(/_/g, " ")
-                                .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                              const matchingField = (
+                                tourney?.registration_config?.custom_fields || []
+                              ).find((f) => f.id === k || f.key === k);
+                              const prettyLabel =
+                                matchingField?.label ||
+                                k
+                                  .replace(/_/g, " ")
+                                  .replace(/\b\w/g, (ch) => ch.toUpperCase());
                               return (
                                 <div
                                   key={k}
