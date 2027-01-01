@@ -171,6 +171,7 @@ export const AdminDashboard: React.FC = () => {
   const [tourneyMatchFormat, setTourneyMatchFormat] = useState<MatchFormat>("individual");
   const [tourneyTeamSize, setTourneyTeamSize] = useState<number>(1);
   const [tourneyClubListText, setTourneyClubListText] = useState<string>("");
+  const [clubInputDraft, setClubInputDraft] = useState<string>("");
   const [tourneyAuctionBannerNote, setTourneyAuctionBannerNote] = useState<string>("");
   const [tourneyDescription, setTourneyDescription] = useState<string>("");
   const [tourneyRules, setTourneyRules] = useState<string>("");
@@ -1474,35 +1475,118 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Unified Club / Team Shortlist (FCFS) */}
-              <div className="p-3.5 rounded-xl bg-[#14141d] border border-[#262635] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="block text-[11px] font-bold text-cyan-300 uppercase tracking-wider">
-                    Club / Team Shortlist (Optional — First-Come, First-Served)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTourneyClubListText(
-                        "Real Madrid, FC Barcelona, Manchester City, Arsenal, Bayern Munich, Liverpool, PSG, Inter Milan, AC Milan, Juventus, Atletico Madrid, Chelsea"
-                      )
-                    }
-                    className="text-[10px] font-bold text-[#ff7722] hover:text-[#ff9944] underline cursor-pointer"
-                  >
-                    + Load Top 12 Clubs
-                  </button>
-                </div>
-                <textarea
-                  rows={2}
-                  value={tourneyClubListText}
-                  onChange={(e) => setTourneyClubListText(e.target.value)}
-                  placeholder="Leave empty for custom/fancy team names, OR enter comma-separated clubs: Real Madrid, FC Barcelona, Man City..."
-                  className="w-full bg-[#1a1a24] text-white px-3 py-2 rounded-lg border border-[#2c2c3c] text-xs focus:outline-none focus:border-[#ff5500]"
-                />
-                <p className="text-[10px] text-neutral-400 leading-relaxed">
-                  If clubs are listed, players pick one on a <strong>first-come, first-served</strong> basis (taken clubs lock automatically). If left empty, players can enter any custom/esports name.
-                </p>
-              </div>
+              {/* Unified Club / Team Shortlist (FCFS Chip Builder) */}
+              {(() => {
+                const currentClubs = Array.from(
+                  new Set(
+                    tourneyClubListText
+                      .split(/[,\n]+/)
+                      .map((c) => c.trim())
+                      .filter(Boolean)
+                  )
+                );
+                const addClubsFromText = (raw: string) => {
+                  const incoming = raw
+                    .split(/[,\n]+/)
+                    .map((c) => c.trim())
+                    .filter(Boolean);
+                  if (incoming.length === 0) return;
+                  const merged = Array.from(new Set([...currentClubs, ...incoming]));
+                  setTourneyClubListText(merged.join(", "));
+                  setClubInputDraft("");
+                };
+                const removeClub = (target: string) => {
+                  const next = currentClubs.filter((c) => c !== target);
+                  setTourneyClubListText(next.join(", "));
+                };
+                return (
+                  <div className="p-3.5 rounded-xl bg-[#14141d] border border-[#262635] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-[11px] font-bold text-cyan-300 uppercase tracking-wider">
+                        Club / Team Shortlist ({currentClubs.length} added)
+                      </label>
+                      <div className="flex items-center gap-3">
+                        {currentClubs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setTourneyClubListText("")}
+                            className="text-[10px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer"
+                          >
+                            Clear All
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            addClubsFromText(
+                              "Real Madrid, FC Barcelona, Manchester City, Arsenal, Bayern Munich, Liverpool, PSG, Inter Milan, AC Milan, Juventus, Atletico Madrid, Chelsea"
+                            )
+                          }
+                          className="text-[10px] font-bold text-[#ff7722] hover:text-[#ff9944] underline cursor-pointer"
+                        >
+                          + Load Top 12 Clubs
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={clubInputDraft}
+                        onChange={(e) => setClubInputDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addClubsFromText(clubInputDraft);
+                          }
+                        }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (pasted.includes(",") || pasted.includes("\n")) {
+                            e.preventDefault();
+                            addClubsFromText(pasted);
+                          }
+                        }}
+                        placeholder="Type a club name (e.g. Real Madrid) & press Add"
+                        className="flex-1 bg-[#1a1a24] text-white px-3 py-2 rounded-lg border border-[#2c2c3c] text-xs focus:outline-none focus:border-[#ff5500]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addClubsFromText(clubInputDraft)}
+                        disabled={!clubInputDraft.trim()}
+                        className="px-3.5 py-2 rounded-lg bg-[#ff5500] hover:bg-[#ff6611] disabled:opacity-40 text-white text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        + Add
+                      </button>
+                    </div>
+
+                    {currentClubs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1 max-h-36 overflow-y-auto">
+                        {currentClubs.map((club) => (
+                          <span
+                            key={club}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1c1c28] border border-cyan-500/30 px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            <span>{club}</span>
+                            <button
+                              type="button"
+                              onClick={() => removeClub(club)}
+                              className="text-neutral-400 hover:text-red-400 font-bold cursor-pointer"
+                              aria-label={`Remove ${club}`}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <p className="text-[10px] text-neutral-400 leading-relaxed">
+                      Add clubs one by one (or paste a list). Players pick on a <strong>first-come, first-served</strong> basis. Leave empty if players can type any custom/esports name.
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Live Auction Format Specifics */}
               {tourneyMatchFormat === "auction" && (
