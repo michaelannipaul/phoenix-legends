@@ -629,7 +629,9 @@ export const PlayerDashboard: React.FC = () => {
                   <div className="flex items-center justify-between gap-4 py-2 border-y border-[#1e1e24]">
                     <div>
                       <p className="text-xs text-neutral-400">You</p>
-                      <p className="font-bold text-white text-sm">{user?.name || user?.username || "You"}</p>
+                      <p className="font-bold text-white text-sm">
+                        {(isP1 ? m.player1_display_name : m.player2_display_name) || user?.name || user?.username || "You"}
+                      </p>
                     </div>
 
                     <div className="px-3 py-1 bg-black/50 rounded-lg border border-[#222228] font-mono font-bold text-lg text-white">
@@ -638,7 +640,9 @@ export const PlayerDashboard: React.FC = () => {
 
                     <div className="text-right">
                       <p className="text-xs text-neutral-400">Opponent</p>
-                      <p className="font-bold text-white text-sm">{opponent?.name || opponent?.username || `Player #${isP1 ? m.player2_id : m.player1_id}`}</p>
+                      <p className="font-bold text-white text-sm">
+                        {(isP1 ? m.player2_display_name : m.player1_display_name) || opponent?.name || opponent?.username || `Player #${isP1 ? m.player2_id : m.player1_id}`}
+                      </p>
                     </div>
                   </div>
 

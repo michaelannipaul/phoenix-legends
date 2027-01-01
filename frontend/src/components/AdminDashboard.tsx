@@ -2530,9 +2530,14 @@ export const AdminDashboard: React.FC = () => {
                           {/* Player 1 */}
                           <div className="flex-1 text-right">
                             <p className="font-bold text-white text-sm line-clamp-1">
-                              {f.player1?.username || `Player #${f.player1_id}`}
+                              {f.player1_display_name || f.player1?.name || f.player1?.username || `Player #${f.player1_id}`}
                             </p>
-                            <p className="text-[10px] text-neutral-500">{f.player1?.game_id || "PSN: Competitor"}</p>
+                            <p className="text-[10px] text-neutral-500">
+                              {f.player1_team_name && f.player1_display_name !== f.player1_team_name
+                                ? `${f.player1_team_name} • `
+                                : ""}
+                              {f.player1?.game_id || "PSN: Competitor"}
+                            </p>
                           </div>
 
                           {/* Score Display / Inputs */}
@@ -2588,9 +2593,14 @@ export const AdminDashboard: React.FC = () => {
                           {/* Player 2 */}
                           <div className="flex-1 text-left">
                             <p className="font-bold text-white text-sm line-clamp-1">
-                              {f.player2?.username || `Player #${f.player2_id}`}
+                              {f.player2_display_name || f.player2?.name || f.player2?.username || `Player #${f.player2_id}`}
                             </p>
-                            <p className="text-[10px] text-neutral-500">{f.player2?.game_id || "PSN: Competitor"}</p>
+                            <p className="text-[10px] text-neutral-500">
+                              {f.player2_team_name && f.player2_display_name !== f.player2_team_name
+                                ? `${f.player2_team_name} • `
+                                : ""}
+                              {f.player2?.game_id || "PSN: Competitor"}
+                            </p>
                           </div>
                         </div>
 

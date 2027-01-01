@@ -403,6 +403,10 @@ export interface MatchFixture {
   tournament_id: number;
   player1_id?: number | null;
   player2_id?: number | null;
+  player1_display_name?: string | null;
+  player2_display_name?: string | null;
+  player1_team_name?: string | null;
+  player2_team_name?: string | null;
   stage: string;
   next_match_id?: number | null;
   match_report?: string | null;

@@ -204,6 +204,66 @@ def generate_ai_match_recap_task(match_id: int):
 
 
 
+def _resolve_competitor_display_name(
+    tournament: Optional[Tournament],
+    reg: Optional[Registration],
+    user: Optional[User],
+    fallback_id: Optional[int] = None,
+) -> str:
+    """
+    Resolve fixture/standings display name:
+    - Duo / Co-op / Squad tournaments: Team / Club Name gets highest priority (e.g. 'Real Madrid' vs 'FC Barcelona').
+    - Solo tournaments: Participant Name gets highest priority.
+    """
+    is_team_mode = False
+    if tournament is not None:
+        m_fmt = (getattr(tournament, "match_format", None) or "").lower()
+        t_sz = int(getattr(tournament, "team_size", 1) or 1)
+        is_team_mode = (m_fmt == "coop") or (t_sz > 1)
+
+    if is_team_mode and reg and reg.team_name and reg.team_name.strip():
+        return reg.team_name.strip()
+
+    if reg and reg.player_name and reg.player_name.strip():
+        return reg.player_name.strip()
+    if reg and reg.game_name and reg.game_name.strip():
+        return reg.game_name.strip()
+    if user:
+        if user.name and user.name.strip():
+            return user.name.strip()
+        if user.username and user.username.strip():
+            return user.username.strip()
+        if user.email:
+            return user.email
+    return f"Player #{fallback_id}" if fallback_id else "TBD"
+
+
+def _hydrate_fixtures_with_display_names(db: Session, fixtures: List[MatchFixture]) -> List[MatchFixture]:
+    if not fixtures:
+        return fixtures
+    t_ids = {f.tournament_id for f in fixtures if f.tournament_id}
+    tourneys = {
+        t.id: t
+        for t in db.query(Tournament).filter(Tournament.id.in_(t_ids)).all()
+    } if t_ids else {}
+    regs = (
+        db.query(Registration)
+        .filter(Registration.tournament_id.in_(t_ids), Registration.is_deleted == False)
+        .all()
+    ) if t_ids else []
+    reg_lookup = {(r.tournament_id, r.user_id): r for r in regs}
+
+    for f in fixtures:
+        t = tourneys.get(f.tournament_id)
+        r1 = reg_lookup.get((f.tournament_id, f.player1_id)) if f.player1_id else None
+        r2 = reg_lookup.get((f.tournament_id, f.player2_id)) if f.player2_id else None
+        f.player1_team_name = r1.team_name.strip() if r1 and r1.team_name else None
+        f.player2_team_name = r2.team_name.strip() if r2 and r2.team_name else None
+        f.player1_display_name = _resolve_competitor_display_name(t, r1, f.player1, f.player1_id)
+        f.player2_display_name = _resolve_competitor_display_name(t, r2, f.player2, f.player2_id)
+    return fixtures
+
+
 @router.get(
     "/tournaments/{tournament_id}/fixtures",
     response_model=List[MatchFixtureResponse],
@@ -230,7 +290,7 @@ def get_tournament_fixtures(
         query = query.filter(MatchFixture.stage == stage)
 
     fixtures = query.order_by(MatchFixture.stage.asc(), MatchFixture.id.asc()).all()
-    return fixtures or []
+    return _hydrate_fixtures_with_display_names(db, fixtures or [])
 
 
 @router.get(
@@ -257,7 +317,8 @@ def list_all_fixtures(
                 MatchFixture.player2_id == player_id,
             )
         )
-    return query.order_by(MatchFixture.created_at.desc()).limit(limit).all()
+    fixtures = query.order_by(MatchFixture.created_at.desc()).limit(limit).all()
+    return _hydrate_fixtures_with_display_names(db, fixtures)
 
 
 @router.post(
@@ -686,13 +747,9 @@ def get_tournament_standings(
                     Registration.user_id == pid,
                 ).first()
 
-                resolved_display_name = None
-                if reg_obj and reg_obj.player_name and reg_obj.player_name.strip():
-                    resolved_display_name = reg_obj.player_name.strip()
-                elif reg_obj and reg_obj.game_name and reg_obj.game_name.strip():
-                    resolved_display_name = reg_obj.game_name.strip()
-                elif user_obj and user_obj.name and user_obj.name.strip():
-                    resolved_display_name = user_obj.name.strip()
+                resolved_display_name = _resolve_competitor_display_name(
+                    tournament, reg_obj, user_obj, pid
+                )
 
                 stats_dict[stage][pid] = StandingRow(
                     player_id=pid,
@@ -772,13 +829,9 @@ def get_tournament_standings(
     if not all_standings:
         for u in player_map.values():
             reg_obj = reg_map.get(u.id)
-            resolved_display_name = None
-            if reg_obj and reg_obj.player_name and reg_obj.player_name.strip():
-                resolved_display_name = reg_obj.player_name.strip()
-            elif reg_obj and reg_obj.game_name and reg_obj.game_name.strip():
-                resolved_display_name = reg_obj.game_name.strip()
-            elif u and u.name and u.name.strip():
-                resolved_display_name = u.name.strip()
+            resolved_display_name = _resolve_competitor_display_name(
+                tournament, reg_obj, u, u.id
+            )
 
             all_standings.append(
                 StandingRow(

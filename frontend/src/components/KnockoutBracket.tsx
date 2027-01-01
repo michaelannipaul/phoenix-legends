@@ -158,7 +158,7 @@ export default function KnockoutBracket({
               <span className="h-2 w-2 rounded-full bg-neutral-600 shrink-0" />
             )}
             <span className="truncate">
-              {p1 ? p1.username : match.player1_id ? `Player #${match.player1_id}` : "TBD"}
+              {match.player1_display_name || (p1 ? p1.name || p1.username : match.player1_id ? `Player #${match.player1_id}` : "TBD")}
             </span>
           </div>
           <span
@@ -185,7 +185,7 @@ export default function KnockoutBracket({
               <span className="h-2 w-2 rounded-full bg-neutral-600 shrink-0" />
             )}
             <span className="truncate">
-              {p2 ? p2.username : match.player2_id ? `Player #${match.player2_id}` : "TBD"}
+              {match.player2_display_name || (p2 ? p2.name || p2.username : match.player2_id ? `Player #${match.player2_id}` : "TBD")}
             </span>
           </div>
           <span

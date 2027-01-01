@@ -50,6 +50,10 @@ class MatchFixtureResponse(MatchFixtureBase):
     player1: Optional[UserSummary] = None
     player2: Optional[UserSummary] = None
     verified_winner: Optional[UserSummary] = None
+    player1_display_name: Optional[str] = None
+    player2_display_name: Optional[str] = None
+    player1_team_name: Optional[str] = None
+    player2_team_name: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
