@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ChatMessage } from "@/types";
-import { chatApi } from "@/lib/apiClient";
 import {
   MessageSquare,
   X,
@@ -15,25 +14,11 @@ import {
   Award,
   Sparkles,
   LogIn,
-  Bot,
-  HelpCircle,
-  AlertCircle,
-  Flame,
 } from "lucide-react";
-import LoadingSpinner from "@/components/LoadingSpinner";
-
-export interface AiMessage {
-  id: string;
-  sender: "user" | "bot";
-  text: string;
-  timestamp: string;
-  escalated?: boolean;
-}
 
 export const ArenaChat: React.FC = () => {
   const { user, token, isAuthenticated, openAuthModal } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"arena" | "ai">("arena");
 
   // Live WebSocket Arena Chat States
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -52,33 +37,6 @@ export const ArenaChat: React.FC = () => {
   // Keep references to UI toggles to prevent unnecessary WebSocket teardowns and re-subscriptions
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
-
-  const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
-
-  // AI Guide Chat States
-  const [aiMessages, setAiMessages] = useState<AiMessage[]>([
-    {
-      id: "welcome-bot",
-      sender: "bot",
-      text: "Greetings, competitor! I am your official Phoenix Legends AI Assistant. Ask me anything about tournament rules, EA Sports FC / eFootball gameplay, meta tactics, or schedules. If your question needs staff review, I will automatically escalate it to the tournament Admins!",
-      timestamp: "",
-    },
-  ]);
-  const [aiInputText, setAiInputText] = useState("");
-  const [isAiLoading, setIsAiLoading] = useState(false);
-  const aiMessagesEndRef = useRef<HTMLDivElement>(null);
-
-  // Set greeting message timestamp on client mount to avoid hydration mismatch
-  useEffect(() => {
-    setAiMessages((prev) =>
-      prev.map((msg) =>
-        msg.id === "welcome-bot" && !msg.timestamp
-          ? { ...msg, timestamp: new Date().toISOString() }
-          : msg
-      )
-    );
-  }, []);
 
   // Generate persistent spectator ID for unauthenticated visitors
   const [spectatorId] = useState(() => {
@@ -99,15 +57,6 @@ export const ArenaChat: React.FC = () => {
   const scrollToBottom = useCallback((smooth = true) => {
     if (messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({
-        behavior: smooth ? "smooth" : "auto",
-      });
-    }
-  }, []);
-
-  // Scroll to bottom helper for AI chat
-  const scrollAiToBottom = useCallback((smooth = true) => {
-    if (aiMessagesEndRef.current) {
-      aiMessagesEndRef.current.scrollIntoView({
         behavior: smooth ? "smooth" : "auto",
       });
     }
@@ -242,14 +191,12 @@ export const ArenaChat: React.FC = () => {
                 return [...prev, newMsg];
               });
 
-              // Increment unread count if chat is closed or viewing AI guide
-              if (!isOpenRef.current || activeTabRef.current === "ai") {
+              // Increment unread count if chat is closed
+              if (!isOpenRef.current) {
                 setUnreadLiveCount((c) => c + 1);
               }
 
-              if (activeTabRef.current === "arena") {
-                setTimeout(() => scrollToBottom(true), 50);
-              }
+              setTimeout(() => scrollToBottom(true), 50);
             }
           } catch (e) {
             console.error("Failed to parse chat message:", e);
@@ -295,28 +242,13 @@ export const ArenaChat: React.FC = () => {
     };
   }, [activeUserId, token, scrollToBottom]);
 
-  // Handle switching tabs
-  const handleSelectTab = (tab: "arena" | "ai") => {
-    setActiveTab(tab);
-    if (tab === "arena") {
-      setUnreadLiveCount(0);
-      setTimeout(() => scrollToBottom(false), 100);
-    } else {
-      setTimeout(() => scrollAiToBottom(false), 100);
-    }
-  };
-
   // Toggle chat opening
   const handleToggleChat = () => {
     setIsOpen((prev) => {
       const next = !prev;
       if (next) {
-        if (activeTab === "arena") {
-          setUnreadLiveCount(0);
-          setTimeout(() => scrollToBottom(false), 150);
-        } else {
-          setTimeout(() => scrollAiToBottom(false), 150);
-        }
+        setUnreadLiveCount(0);
+        setTimeout(() => scrollToBottom(false), 150);
       }
       return next;
     });
@@ -342,50 +274,6 @@ export const ArenaChat: React.FC = () => {
     socketRef.current.send(JSON.stringify(payload));
     setInputText("");
     setTimeout(() => scrollToBottom(true), 50);
-  };
-
-  // Send message to AI Guide (REST POST /api/chat/ask)
-  const handleSendAiMessage = async (overridePrompt?: string) => {
-    const question = (overridePrompt || aiInputText).trim();
-    if (!question || isAiLoading) return;
-
-    const userMessage: AiMessage = {
-      id: "user-" + Date.now(),
-      sender: "user",
-      text: question,
-      timestamp: new Date().toISOString(),
-    };
-
-    setAiMessages((prev) => [...prev, userMessage]);
-    if (!overridePrompt) {
-      setAiInputText("");
-    }
-    setIsAiLoading(true);
-    setTimeout(() => scrollAiToBottom(true), 50);
-
-    try {
-      const res = await chatApi.askAi(question);
-      const botMessage: AiMessage = {
-        id: "bot-" + Date.now(),
-        sender: "bot",
-        text: res.response,
-        timestamp: new Date().toISOString(),
-        escalated: res.escalated,
-      };
-      setAiMessages((prev) => [...prev, botMessage]);
-    } catch (err: any) {
-      console.error("AI assistant ask error:", err);
-      const fallbackMessage: AiMessage = {
-        id: "bot-err-" + Date.now(),
-        sender: "bot",
-        text: "I am having temporary trouble connecting to the esports intelligence servers. If this persists, please contact an Admin directly.",
-        timestamp: new Date().toISOString(),
-      };
-      setAiMessages((prev) => [...prev, fallbackMessage]);
-    } finally {
-      setIsAiLoading(false);
-      setTimeout(() => scrollAiToBottom(true), 50);
-    }
   };
 
   const formatTime = (isoString?: string) => {
@@ -419,21 +307,14 @@ export const ArenaChat: React.FC = () => {
     return null;
   };
 
-  const aiSuggestions = [
-    "Tournament Rules & Formats",
-    "Best FC 27 Meta Formations",
-    "Konami eFootball Tips",
-    "Knockout Bracket Advancements",
-  ];
-
   return (
     <>
       {/* Circular Floating Action Button (FAB) */}
       <button
         id="global-chat-trigger"
         onClick={handleToggleChat}
-        aria-label={isOpen ? "Close Arena Chat" : "Open Arena Chat & AI Guide"}
-        title={isOpen ? "Close Chat" : "Arena Chat & AI Guide"}
+        aria-label={isOpen ? "Close Arena Chat" : "Open Arena Chat"}
+        title={isOpen ? "Close Chat" : "Phoenix Arena Chat"}
         className={`fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full shadow-[0_4px_25px_rgba(255,85,0,0.45)] transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer ${
           isOpen
             ? "bg-[#181820] text-neutral-300 border border-[#2e2e38] hover:border-[#ff5500]/60 hover:text-white"
@@ -476,44 +357,27 @@ export const ArenaChat: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#22222a] bg-[#121218]/95 px-4 py-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-tr from-[#ff3300] to-[#ff7700] text-white shadow-[0_0_12px_rgba(255,85,0,0.4)]">
-                {activeTab === "arena" ? (
-                  <Radio className="w-4 h-4 animate-pulse" />
-                ) : (
-                  <Sparkles className="w-4 h-4 animate-pulse text-amber-200" />
-                )}
+                <Radio className="w-4 h-4 animate-pulse" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-xs font-black tracking-wider text-white font-display uppercase">
-                    {activeTab === "arena" ? "Phoenix Arena" : "AI Guide (Phoenix Bot)"}
+                    Phoenix Arena
                   </h3>
-                  {activeTab === "arena" ? (
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${connectionStatus === "connected"
-                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                        : connectionStatus === "connecting"
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                          : "bg-red-500/20 text-red-400 border border-red-500/30"
-                        }`}
-                    >
-                      {connectionStatus}
-                    </span>
-                  ) : (
-                    <span className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-orange-500/20 text-[#ff6600] border border-[#ff6600]/30 flex items-center gap-1">
-                      <Bot className="w-2.5 h-2.5" />
-                      Gemini
-                    </span>
-                  )}
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${connectionStatus === "connected"
+                      ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                      : connectionStatus === "connecting"
+                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                        : "bg-red-500/20 text-red-400 border border-red-500/30"
+                      }`}
+                  >
+                    {connectionStatus}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[10px] text-neutral-400">
-                  {activeTab === "arena" ? (
-                    <>
-                      <Users className="w-3 h-3 text-[#ff5500]" />
-                      <span>{onlineCount} in channel</span>
-                    </>
-                  ) : (
-                    <span className="text-neutral-400">24/7 Official Tournament & Tactical Support</span>
-                  )}
+                  <Users className="w-3 h-3 text-[#ff5500]" />
+                  <span>{onlineCount} in channel</span>
                 </div>
               </div>
             </div>
@@ -536,46 +400,8 @@ export const ArenaChat: React.FC = () => {
             </div>
           </div>
 
-          {/* DUAL-MODE TAB SWITCHER */}
-          <div className="grid grid-cols-2 p-1.5 bg-[#14141c] border-b border-[#22222a] gap-1.5">
-            <button
-              type="button"
-              id="tab-live-arena"
-              onClick={() => handleSelectTab("arena")}
-              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${activeTab === "arena"
-                ? "bg-gradient-to-r from-[#ff3300] to-[#ff5500] text-white shadow-md shadow-[#ff3300]/25"
-                : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
-                }`}
-            >
-              <Radio className={`w-3.5 h-3.5 ${activeTab === "arena" ? "animate-pulse" : ""}`} />
-              <span>Live Arena</span>
-              {unreadLiveCount > 0 && activeTab !== "arena" && (
-                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[9px] font-black text-white">
-                  {unreadLiveCount > 9 ? "9+" : unreadLiveCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              id="tab-ai-guide"
-              onClick={() => handleSelectTab("ai")}
-              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all duration-200 cursor-pointer ${activeTab === "ai"
-                ? "bg-gradient-to-r from-[#ff5500] to-[#ff7700] text-white shadow-md shadow-[#ff5500]/25"
-                : "text-neutral-400 hover:text-white hover:bg-[#1c1c28]"
-                }`}
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span>AI Guide</span>
-              <span className="rounded bg-black/30 px-1 py-0.2 text-[8px] font-bold text-amber-300">
-                PRO
-              </span>
-            </button>
-          </div>
-
-          {/* MODE 1: LIVE ARENA FEED */}
-          {activeTab === "arena" && (
-            <>
+          {/* LIVE ARENA FEED */}
+          <>
               <div
                 ref={chatContainerRef}
                 className="flex-1 overflow-y-auto p-4 space-y-3.5 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent"
@@ -682,116 +508,6 @@ export const ArenaChat: React.FC = () => {
                 )}
               </div>
             </>
-          )}
-
-          {/* MODE 2: AI GUIDE (PHOENIX BOT) */}
-          {activeTab === "ai" && (
-            <>
-              <div className="flex-1 overflow-y-auto p-4 space-y-3.5 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent">
-                {aiMessages.map((msg) => {
-                  const isUser = msg.sender === "user";
-
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col text-xs transition-all ${isUser ? "items-end" : "items-start"
-                        }`}
-                    >
-                      <div className="flex items-center gap-1.5 mb-1 px-1">
-                        {isUser ? (
-                          <span className="font-bold text-[#ff8833]">You</span>
-                        ) : (
-                          <span className="font-bold text-orange-400 flex items-center gap-1">
-                            <Bot className="w-3 h-3 text-[#ff5500]" />
-                            Phoenix AI Guide
-                          </span>
-                        )}
-                        <span className="text-[10px] text-neutral-500">
-                          {formatTime(msg.timestamp)}
-                        </span>
-                      </div>
-
-                      <div
-                        className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs whitespace-pre-line leading-relaxed shadow-sm ${isUser
-                          ? "bg-gradient-to-r from-[#ff4400] to-[#ff6600] text-white rounded-tr-none shadow-[0_2px_12px_rgba(255,85,0,0.3)]"
-                          : msg.escalated
-                            ? "bg-[#1f1614] border border-amber-500/40 text-amber-200 rounded-tl-none"
-                            : "bg-[#161622] border border-[#2a2a38] text-neutral-200 rounded-tl-none"
-                          }`}
-                      >
-                        {msg.escalated && (
-                          <div className="flex items-center gap-1.5 font-bold text-amber-400 mb-1 text-[11px]">
-                            <AlertCircle className="w-3.5 h-3.5" />
-                            <span>Escalated to Tournament Admins</span>
-                          </div>
-                        )}
-                        {msg.text}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* AI Typing Indicator */}
-                {isAiLoading && (
-                  <div className="flex items-center gap-2 text-xs text-neutral-400 bg-[#161622] border border-[#2a2a38] rounded-xl px-3.5 py-2.5 max-w-[70%]">
-                    <LoadingSpinner size="sm" variant="football" />
-                    <span>Analyzing tournament playbook...</span>
-                  </div>
-                )}
-
-                <div ref={aiMessagesEndRef} />
-              </div>
-
-              {/* Quick Suggestion Pills */}
-              <div className="px-3 py-1.5 bg-[#0e0e15] border-t border-[#1c1c24] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {aiSuggestions.map((suggestion, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    disabled={isAiLoading}
-                    onClick={() => handleSendAiMessage(suggestion)}
-                    className="shrink-0 text-[10px] font-medium text-neutral-400 hover:text-white bg-[#181824] hover:bg-[#ff5500]/20 border border-[#262634] hover:border-[#ff5500]/50 rounded-full px-2.5 py-1 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-
-              {/* AI Message Input Form */}
-              <div className="border-t border-[#22222a] bg-[#101016]/95 p-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSendAiMessage();
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    id="ai-chat-input"
-                    value={aiInputText}
-                    disabled={isAiLoading}
-                    onChange={(e) => setAiInputText(e.target.value)}
-                    placeholder="Ask about rules, formations, FC/eFootball..."
-                    maxLength={1000}
-                    className="flex-1 rounded-xl border border-[#2a2a35] bg-[#161620] px-3.5 py-2 text-xs text-white placeholder-neutral-500 transition-colors focus:border-[#ff5500] focus:outline-none focus:ring-1 focus:ring-[#ff5500] disabled:opacity-50"
-                  />
-                  <button
-                    type="submit"
-                    id="ai-chat-send-btn"
-                    disabled={!aiInputText.trim() || isAiLoading}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-[#ff3300] to-[#ff6600] text-white shadow-md transition-all duration-200 hover:from-[#ff4411] hover:to-[#ff7711] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    {isAiLoading ? (
-                      <LoadingSpinner size="sm" variant="football" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                  </button>
-                </form>
-              </div>
-            </>
-          )}
         </div>
       )}
     </>
