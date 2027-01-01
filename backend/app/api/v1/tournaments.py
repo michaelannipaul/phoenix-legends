@@ -2130,7 +2130,7 @@ def purge_archived_tournaments(
 
 @admin_router.delete(
     "/{tournament_id}/permanent",
-    summary="Permanently delete a single archived tournament (Boss Admin only)",
+    summary="Permanently delete a tournament and all its records (Boss Admin only)",
 )
 def permanent_delete_tournament(
     tournament_id: int,
@@ -2142,11 +2142,6 @@ def permanent_delete_tournament(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Tournament #{tournament_id} not found.",
-        )
-    if not tournament.is_deleted and tournament.status != TournamentStatus.ARCHIVED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only archived/soft-deleted tournaments can be permanently deleted.",
         )
     title = tournament.title
     db.delete(tournament)

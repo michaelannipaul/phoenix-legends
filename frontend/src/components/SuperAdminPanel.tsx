@@ -1146,13 +1146,27 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                       <span>Delete Permanently</span>
                     </button>
                   ) : (
-                    <button
-                      onClick={() => handleOpenDeleteTournamentModal(t)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-600 text-red-300 hover:text-white border border-red-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Archive</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDeleteTournamentModal(t)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-600 text-amber-300 hover:text-white border border-amber-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
+                        title="Archive tournament (keep audit history)"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        <span>Archive</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingStatusId === t.id}
+                        onClick={() => handlePermanentDeleteTournament(t)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-600 disabled:opacity-50 text-red-300 hover:text-white border border-red-700/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
+                        title="Permanently delete tournament & all records"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

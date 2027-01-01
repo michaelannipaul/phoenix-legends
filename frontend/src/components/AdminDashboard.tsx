@@ -3012,198 +3012,244 @@ export const AdminDashboard: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#181822] border-b border-[#242432] text-[11px] font-bold font-display uppercase tracking-wider text-neutral-400">
-                    <tr>
-                      <th className="px-4 py-3 text-center">#</th>
-                      <th className="px-4 py-3">Competitor Name</th>
-                      <th className="px-4 py-3">Esports Game ID</th>
-                      <th className="px-4 py-3">In-Game Name (IGN)</th>
-                      <th className="px-4 py-3">WhatsApp / Contact</th>
-                      <th className="px-4 py-3">Tournament</th>
-                      <th className="px-4 py-3 text-center">Readiness</th>
-                      <th className="px-4 py-3">QR Payment &amp; Proof</th>
-                      <th className="px-4 py-3">Enrolled At</th>
-                      <th className="px-4 py-3 text-center">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1e1e28]">
-                    {allRegistrations.map((r, idx) => {
-                      const tourney = tournaments.find((t) => t.id === r.tournament_id);
-                      const tourneyTitle = tourney?.title || r.tournament?.title || `Tournament #${r.tournament_id}`;
-                      const gameType = tourney?.game_type || r.tournament?.game_type || "FC";
+              <div className="p-4 sm:p-5 space-y-4">
+                {allRegistrations.map((r, idx) => {
+                  const tourney = tournaments.find((t) => t.id === r.tournament_id);
+                  const tourneyTitle = tourney?.title || r.tournament?.title || `Tournament #${r.tournament_id}`;
+                  const gameType = tourney?.game_type || r.tournament?.game_type || "FC";
+                  const contactPhone = r.contact_number || r.display_contact_number || "";
+                  const waDigits = contactPhone.replace(/\D/g, "");
 
-                      return (
-                        <tr key={r.id} className="hover:bg-[#16161f] transition-colors">
-                          <td className="px-4 py-3 text-center font-mono text-neutral-500 font-semibold">
-                            {idx + 1}
-                          </td>
-
-                          {/* Real Name & Team & Custom Responses */}
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-white">
-                              {r.player_name || r.display_player_name || "Anonymous Player"}
-                            </div>
-                            {r.user?.username && (
-                              <div className="text-[11px] text-neutral-500">
-                                @{r.user.username}
-                              </div>
-                            )}
-                            {r.team_name && (
-                              <div className="mt-1">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold text-[10px] font-display">
-                                  <Users className="w-3 h-3" />
-                                  Team: {r.team_name}
+                  return (
+                    <div
+                      key={r.id}
+                      className="rounded-xl border border-[#252534] bg-[#12121a] p-4 sm:p-5 space-y-4 hover:border-[#ff5500]/40 transition-colors"
+                    >
+                      {/* Top Header: Player Identity, Club, Tournament, Status & Actions */}
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#1f1f2c] pb-3.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-md bg-[#1d1d28] px-1.5 font-mono text-[11px] font-bold text-neutral-400">
+                            #{idx + 1}
+                          </span>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-black text-white">
+                                {r.player_name || r.display_player_name || "Anonymous Player"}
+                              </span>
+                              {r.user?.username && (
+                                <span className="text-xs font-mono text-neutral-400">
+                                  @{r.user.username}
                                 </span>
-                              </div>
-                            )}
-                            {Array.isArray(r.teammates) && r.teammates.length > 0 && (
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {r.teammates.map((tm: any, tIdx: number) => (
-                                  <span key={tIdx} className="px-1.5 py-0.5 rounded bg-[#1e1e2c] border border-[#2e2e42] text-[10px] text-neutral-300">
-                                    P{tIdx + 2}: {tm.player_name || tm.name || "Partner"} ({tm.game_name || tm.game_id || "IGN"})
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            {r.custom_responses && Object.keys(r.custom_responses).length > 0 && (
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {Object.entries(r.custom_responses).map(([k, v]) => (
-                                  <span key={k} className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-300 font-mono">
-                                    {k}: {String(v)}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Esports Game ID */}
-                          <td className="px-4 py-3">
-                            <span className="inline-block px-2 py-0.5 rounded bg-[#181824] border border-[#2c2c3e] font-mono text-cyan-400 font-bold text-xs tracking-wide">
-                              {r.game_id || r.display_game_id || "N/A"}
-                            </span>
-                          </td>
-
-                          {/* In-Game Name (IGN) */}
-                          <td className="px-4 py-3">
-                            <div className="font-display font-bold text-white text-xs">
-                              {r.game_name || r.display_game_name || "N/A"}
+                              )}
+                              {r.team_name && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 px-2.5 py-0.5 text-[11px] font-bold text-indigo-300">
+                                  <Trophy className="w-3 h-3 text-amber-400" />
+                                  Club / Team: {r.team_name}
+                                </span>
+                              )}
                             </div>
-                          </td>
-
-                          {/* WhatsApp / Contact */}
-                          <td className="px-4 py-3">
-                            <span className="font-mono text-neutral-300 text-xs">
-                              {r.contact_number || r.display_contact_number || "—"}
-                            </span>
-                          </td>
-
-                          {/* Tournament */}
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-neutral-200 line-clamp-1 max-w-[180px]">
-                              {tourneyTitle}
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-neutral-400">
+                              <span className="font-semibold text-neutral-200">{tourneyTitle}</span>
+                              <span className="rounded px-1.5 py-0.5 text-[9px] font-bold text-[#ff7722] bg-[#ff5500]/15 border border-[#ff5500]/30 font-display">
+                                {gameType}
+                              </span>
+                              <span>•</span>
+                              <span>
+                                Enrolled: {r.registration_date ? new Date(r.registration_date).toLocaleDateString() : "N/A"}
+                              </span>
                             </div>
-                            <span className="inline-block mt-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-[#ff7722] bg-[#ff5500]/15 border border-[#ff5500]/30 font-display">
-                              {gameType}
+                          </div>
+                        </div>
+
+                        {/* Status + Actions */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {r.is_confirmed ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-950/60 text-emerald-400 border border-emerald-500/40">
+                              <CheckCircle2 className="w-3 h-3" />
+                              READY
                             </span>
-                          </td>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-950/60 text-amber-400 border border-amber-500/40">
+                              <AlertCircle className="w-3 h-3" />
+                              PENDING
+                            </span>
+                          )}
 
-                          {/* Availability Confirmation */}
-                          <td className="px-4 py-3 text-center">
-                            {r.is_confirmed ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-950/60 text-emerald-400 border border-emerald-500/40">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>READY</span>
+                          {r.payment_status === "free" ? (
+                            <span className="rounded-full bg-[#1a1a24] border border-[#2a2a38] px-2.5 py-1 font-mono text-[10px] font-bold text-neutral-400">
+                              FREE ENTRY
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                                  r.payment_status === "completed" || r.payment_status === "paid"
+                                    ? "bg-emerald-950 text-emerald-400 border border-emerald-500/40"
+                                    : r.payment_status === "failed"
+                                    ? "bg-red-950 text-red-400 border border-red-500/40"
+                                    : "bg-amber-950 text-amber-300 border border-amber-500/40"
+                                }`}
+                              >
+                                {r.payment_status}
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-950/60 text-amber-400 border border-amber-500/40">
-                                <AlertCircle className="w-3 h-3" />
-                                <span>PENDING</span>
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setReviewingPaymentReg(r)}
+                                className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold uppercase cursor-pointer"
+                              >
+                                Verify Proof
+                              </button>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDocTournamentId(r.tournament_id);
+                              setIsDocModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a1a24] hover:bg-[#222232] text-cyan-400 hover:text-cyan-300 border border-[#2b2b3a] text-xs font-semibold transition-all cursor-pointer"
+                            title="View official printable roster dossier"
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>Dossier</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDismissRegistration(
+                                r.tournament_id,
+                                r.user_id,
+                                r.player_name || r.display_player_name || "Competitor"
+                              )
+                            }
+                            disabled={dismissingUserId === r.user_id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-red-300 border border-red-800/40 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                            title="Dismiss / Revoke competitor from tournament"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{dismissingUserId === r.user_id ? "..." : "Dismiss"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Core Organiser Follow-Up Grid */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="rounded-lg bg-[#0d0d13] border border-[#20202c] p-2.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                            Esports Game ID
+                          </div>
+                          <div className="mt-1 font-mono text-xs font-bold text-cyan-300 break-all">
+                            {r.game_id || r.display_game_id || "N/A"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-[#0d0d13] border border-[#20202c] p-2.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                            In-Game Name (IGN)
+                          </div>
+                          <div className="mt-1 font-display text-xs font-bold text-white break-words">
+                            {r.game_name || r.display_game_name || "N/A"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-[#0d0d13] border border-[#20202c] p-2.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                            WhatsApp / Follow-up
+                          </div>
+                          <div className="mt-1 flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-bold text-emerald-300">
+                              {contactPhone || "—"}
+                            </span>
+                            {waDigits.length >= 10 && (
+                              <a
+                                href={`https://wa.me/${waDigits.length === 10 ? `91${waDigits}` : waDigits}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                              >
+                                Chat
+                              </a>
                             )}
-                          </td>
+                          </div>
+                        </div>
 
-                          {/* QR Payment Status & Screenshot Review */}
-                          <td className="px-4 py-3">
-                            {r.payment_status === "free" ? (
-                              <span className="font-mono text-[10px] text-neutral-500">FREE ENTRY</span>
-                            ) : (
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                      r.payment_status === "completed" || r.payment_status === "paid"
-                                        ? "bg-emerald-950 text-emerald-400 border border-emerald-500/40"
-                                        : r.payment_status === "failed"
-                                        ? "bg-red-950 text-red-400 border border-red-500/40"
-                                        : "bg-amber-950 text-amber-300 border border-amber-500/40"
-                                    }`}
-                                  >
-                                    {r.payment_status}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setReviewingPaymentReg(r)}
-                                    className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold uppercase cursor-pointer"
-                                  >
-                                    Verify Proof
-                                  </button>
+                        <div className="rounded-lg bg-[#0d0d13] border border-[#20202c] p-2.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                            OVR / Rating {r.payment_reference ? "• UTR" : ""}
+                          </div>
+                          <div className="mt-1 font-mono text-xs font-bold text-amber-300">
+                            {r.ovr_rating || "—"}{" "}
+                            {r.payment_reference ? (
+                              <span className="text-neutral-400 font-normal">
+                                • {r.payment_reference}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Co-op Teammate Roster (if any) */}
+                      {Array.isArray(r.teammates) && r.teammates.length > 0 && (
+                        <div className="rounded-lg bg-indigo-950/15 border border-indigo-500/25 p-3 space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5" />
+                            Co-op Partner Roster
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {r.teammates.map((tm: any, tIdx: number) => (
+                              <div
+                                key={tIdx}
+                                className="rounded-lg bg-[#0d0d14] border border-[#242436] p-2.5 text-xs space-y-1"
+                              >
+                                <div className="font-bold text-white">
+                                  Partner #{tIdx + 2}: {tm.player_name || tm.name || "Partner"}
                                 </div>
-                                {r.payment_reference && (
-                                  <div className="font-mono text-[10px] text-neutral-400 truncate max-w-[160px]">
-                                    UTR: {r.payment_reference}
-                                  </div>
-                                )}
+                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-300 font-mono">
+                                  <span>ID: <strong className="text-cyan-300">{tm.game_id || "—"}</strong></span>
+                                  <span>IGN: <strong className="text-white">{tm.game_name || "—"}</strong></span>
+                                  {tm.contact_number && (
+                                    <span>Ph: <strong className="text-emerald-300">{tm.contact_number}</strong></span>
+                                  )}
+                                </div>
                               </div>
-                            )}
-                          </td>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
-                          {/* Registered Date */}
-                          <td className="px-4 py-3 text-neutral-400 text-[11px] whitespace-nowrap">
-                            {r.registration_date
-                              ? new Date(r.registration_date).toLocaleDateString()
-                              : "N/A"}
-                          </td>
-
-                          {/* Actions: Dossier & Dismiss */}
-                          <td className="px-4 py-3 text-center">
-                            <div className="inline-flex items-center justify-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedDocTournamentId(r.tournament_id);
-                                  setIsDocModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a1a24] hover:bg-[#222232] text-cyan-400 hover:text-cyan-300 border border-[#2b2b3a] text-xs font-semibold transition-all cursor-pointer"
-                                title="View official printable roster dossier"
-                              >
-                                <FileText className="w-3 h-3" />
-                                <span>Dossier</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDismissRegistration(
-                                    r.tournament_id,
-                                    r.user_id,
-                                    r.player_name || r.display_player_name || "Competitor"
-                                  )
-                                }
-                                disabled={dismissingUserId === r.user_id}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-red-300 border border-red-800/40 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
-                                title="Dismiss / Revoke competitor from tournament"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>{dismissingUserId === r.user_id ? "..." : "Dismiss"}</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                      {/* Custom Form Responses (clean readable labels) */}
+                      {r.custom_responses && Object.keys(r.custom_responses).length > 0 && (
+                        <div className="rounded-lg bg-amber-950/10 border border-amber-500/25 p-3 space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                            Submitted Form Details
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                            {Object.entries(r.custom_responses).map(([k, v]) => {
+                              const prettyLabel = k
+                                .replace(/_/g, " ")
+                                .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                              return (
+                                <div
+                                  key={k}
+                                  className="rounded-lg bg-[#0d0d13] border border-[#222230] px-2.5 py-2 text-xs"
+                                >
+                                  <span className="block text-[10px] font-semibold text-neutral-400">
+                                    {prettyLabel}
+                                  </span>
+                                  <span className="font-bold text-white break-words">
+                                    {String(v)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
