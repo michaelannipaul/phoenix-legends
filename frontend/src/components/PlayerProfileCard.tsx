@@ -356,7 +356,7 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
                 Game Credentials &amp; Squad Updates
               </h3>
               <p className="text-[11px] text-neutral-400">
-                Keep your OVR, Collective Strength, Division &amp; Team SS updated anytime (unlimited updates).
+                Keep your OVR, Collective Strength, Division &amp; Game IDs updated anytime (unlimited updates).
               </p>
             </div>
 
@@ -518,42 +518,6 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
                 )}
               </div>
 
-              {/* Team Screenshot Upload */}
-              <div className="rounded-xl border border-dashed border-[#2f2f3d] bg-[#101016] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs text-neutral-300">
-                    <ImageIcon className="h-4 w-4 text-[#ff5500]" />
-                    <span className="font-semibold">Team / Squad Screenshot (Team SS)</span>
-                  </div>
-                  <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#1c1c26] hover:bg-[#252532] border border-[#303040] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer transition-all">
-                    <Upload className="h-3.5 w-3.5 text-[#ff5500]" />
-                    {gpScreenshot ? "Change Team SS" : "Upload Team SS"}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleScreenshotSelect}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-                {gpScreenshot && (
-                  <div className="mt-2.5 flex items-center gap-3">
-                    <img
-                      src={gpScreenshot}
-                      alt="Team Screenshot Preview"
-                      className="h-16 w-28 rounded-lg object-cover border border-[#2d2d3a]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setGpScreenshot(null)}
-                      className="text-[11px] text-red-400 hover:text-red-300 underline cursor-pointer"
-                    >
-                      Remove SS
-                    </button>
-                  </div>
-                )}
-              </div>
-
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -633,23 +597,13 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                  {currentProfile.team_screenshot && (
-                    <button
-                      type="button"
-                      onClick={() => setZoomedScreenshot(currentProfile.team_screenshot || null)}
-                      className="flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                      View Team SS
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => openGameEditor(activeGameTab)}
                     className="flex items-center gap-1.5 rounded-lg bg-[#ff5500] hover:bg-[#ff6611] px-3.5 py-1.5 text-[11px] font-bold text-white shadow-md shadow-orange-950/40 cursor-pointer"
                   >
                     <Zap className="h-3 w-3" />
-                    Update Stats &amp; SS
+                    Update Stats
                   </button>
                 </div>
               </div>
@@ -664,7 +618,7 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
                     : "eFootball (PES) Not Linked Yet"}
                 </p>
                 <p className="text-xs text-neutral-400 mt-1">
-                  Link your {activeGameTab === "fc" ? "EA FC ID, OVR & Team SS" : "Konami ID, Collective Strength & Team SS"} to auto-fill tournaments and show your card to captains.
+                  Link your {activeGameTab === "fc" ? "EA FC ID, OVR & Division" : "Konami ID, Collective Strength & Division"} to auto-fill tournaments and show your card to captains.
                 </p>
               </div>
               <button

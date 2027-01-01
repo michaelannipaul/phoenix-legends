@@ -679,19 +679,6 @@ def update_my_game_profiles(
         )
 
     entry = payload.profile
-    if entry.team_screenshot:
-        ss = entry.team_screenshot.strip()
-        if not ss.startswith("data:image/"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Team screenshot must be a valid PNG, JPG, or WEBP image.",
-            )
-        if len(ss) > 2_200_000:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Team screenshot image is too large (max ~1.5 MB).",
-            )
-
     db_user = db.query(User).filter(User.id == current_user.id).first()
     if not db_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
@@ -711,11 +698,7 @@ def update_my_game_profiles(
         "division": (entry.division.strip() if entry.division is not None else existing.get("division")),
         "playstyle": (entry.playstyle.strip() if entry.playstyle is not None else existing.get("playstyle")),
         "platform": (entry.platform.strip() if entry.platform is not None else existing.get("platform")),
-        "team_screenshot": (
-            entry.team_screenshot.strip()
-            if entry.team_screenshot is not None
-            else existing.get("team_screenshot")
-        ),
+        "team_screenshot": None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     # Clean empty strings to None
