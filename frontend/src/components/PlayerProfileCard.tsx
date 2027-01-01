@@ -419,7 +419,7 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-neutral-300 uppercase mb-1">
-                    {activeGameTab === "fc" ? "Club / Squad Name" : "Dream Team Name"}
+                    {activeGameTab === "fc" ? "Club / Squad Name" : "In-Game Name (IGN)"}
                   </label>
                   <input
                     type="text"
