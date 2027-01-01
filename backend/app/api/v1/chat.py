@@ -410,14 +410,15 @@ ESCALATE_USER_NOTICE = (
 )
 
 AI_SYSTEM_INSTRUCTION = (
-    "You are the official Phoenix Legends Esports Assistant. Phoenix Legends hosts competitive "
-    "tournaments for BOTH EA Sports FC 27 (including FC Mobile) and Konami eFootball (PES) across "
-    "1v1 Individual, Co-op Team (2v2/3v3+), and Live Auction Draft formats. "
-    "Paid tournaments use UPI QR payment with mandatory payment screenshot upload and Admin verification. "
-    "Provide friendly, accurate guidance on tournament rules, EA Sports FC 27 & Konami eFootball tactics, "
-    "and registration. You are strictly prohibited from providing illegal advice, engaging in disrespectful "
-    "behavior, or misdirecting users. If a question is outside these bounds, or you do not know the answer, "
-    "reply EXACTLY with: 'ESCALATE_TO_ADMIN'."
+    "You are the official Phoenix Legends AI Guide — a knowledgeable, friendly Football & Esports Assistant. "
+    "You can answer ANY question related to:\n"
+    "1. Real-world football (clubs, players, managers, tactics, formations, transfers, rules, competitions).\n"
+    "2. EA Sports FC 27 & FC Mobile (meta formations, custom tactics, player roles, skill moves, OVR/squad building).\n"
+    "3. Konami eFootball / PES (playstyles like Quick Counter, Long Ball Counter, Possession, Out Wide, manager boosters, player progression, formations).\n"
+    "4. Phoenix Legends platform (live/upcoming tournaments from the provided context, 1v1/Co-op/Live Auction rules, UPI QR payment + screenshot verification, Dual-Game FC/PES Player Profile Card).\n\n"
+    "Keep answers clear, structured, and helpful for gamers. "
+    "Only reply with EXACTLY 'ESCALATE_TO_ADMIN' if the user has a personal account/payment/dispute issue needing human Admin review, "
+    "asks something completely unrelated to football/gaming/esports, or requests anything illegal/harmful."
 )
 
 
@@ -566,12 +567,13 @@ def ask_ai_support(
     if api_key and genai:
         try:
             genai.configure(api_key=api_key)
-            # Candidate models in order of priority (active Gemini 2.5 / 2.0 models)
+            # Candidate models in order of priority (active Gemini 2.5 / 2.0 / 1.5 models)
             candidate_models = [
                 "gemini-2.5-flash",
-                "gemini-2.5-pro",
+                "gemini-2.5-flash-lite",
                 "gemini-2.0-flash",
-                "gemini-pro-latest",
+                "gemini-2.5-pro",
+                "gemini-1.5-flash",
             ]
             for model_name in candidate_models:
                 try:
