@@ -126,6 +126,17 @@ def test_ai_chat_tactical_query(client):
     assert data["ticket_id"] is None
     assert "4-3-2-1" in data["response"] or "FC" in data["response"] or "press" in data["response"].lower()
 
+    # Exact quick-prompt button: "Best FC 27 Meta Formations" must NOT hit rules ("format" substring)
+    res2 = client.post(
+        "/api/chat/ask",
+        json={"message": "Best FC 27 Meta Formations"},
+    )
+    assert res2.status_code == 200
+    d2 = res2.json()
+    assert d2["escalated"] is False
+    assert "4-3-2-1" in d2["response"] or "4-2-3-1" in d2["response"]
+    assert "core competitive guidelines" not in d2["response"].lower()
+
 
 def test_ai_chat_escalation_and_ticket_creation(client, db_session, player_headers, test_player_user):
     """Test out-of-bounds/illegal query intercepts and creates a SupportTicket for the user."""

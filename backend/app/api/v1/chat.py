@@ -420,6 +420,14 @@ AI_SYSTEM_INSTRUCTION = (
 )
 
 
+def _matches_any(text: str, keywords: list[str]) -> bool:
+    """Match keywords with word boundaries so 'format' does not match 'formations'."""
+    for kw in keywords:
+        if re.search(rf"\b{re.escape(kw)}\b", text):
+            return True
+    return False
+
+
 def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
     """
     Intelligent tactical and rulebook fallback for Phoenix Legends esports queries
@@ -430,11 +438,38 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
         "hack", "cheat", "exploit", "steal", "ddos", "bomb", "kill", "drug",
         "pirate", "crack", "credit card", "bank account", "bypass"
     ]
-    if any(term in question_lower for term in illegal_terms):
+    if _matches_any(question_lower, illegal_terms):
         return ESCALATE_PROMPT_TRIGGER
 
-    # Rules
-    if any(k in question_lower for k in ["rule", "regulations", "format", "match duration", "halves"]):
+    # eFootball / PES tactics (check before general FC formations so 'eFootball formations' hits PES)
+    if _matches_any(
+        question_lower,
+        ["efootball", "pes", "possession", "quick counter", "long ball counter", "out wide", "konami"],
+    ):
+        return (
+            "For competitive Konami eFootball (PES) gameplay on Phoenix Legends:\n\n"
+            "• **Quick Counter (e.g. Xabi Alonso / Zeitzler):** Ideal for fast vertical transitions and aggressive high pressing.\n"
+            "• **Long Ball Counter (LBC):** Best for tournament knockouts—keeps a compact low defensive block while launching rapid forward runs.\n"
+            "• **Possession Game:** Great for patient buildup, sharp-touches, and overload triangles.\n"
+            "• **Formations:** 4-2-1-3 and 4-1-2-3 (2 AMF) dominate current Division 1 setups.\n"
+            "• **Manual Defending:** Master 'Match-Up' to cut passing lanes instead of over-committing with slide tackles."
+        )
+
+    # EA FC tactics & formations
+    if _matches_any(
+        question_lower,
+        ["fc", "fc 27", "fc27", "formation", "formations", "tactic", "tactics", "meta", "4321", "4231", "4213", "press", "high press", "ovr"],
+    ):
+        return (
+            "In competitive EA Sports FC 27, the dominant tournament meta favors balanced transitions and compact midfield control:\n\n"
+            "• **4-2-1-3 / 4-3-2-1:** Premier attacking setups with quick inside-forward runs and strong central buildup.\n"
+            "• **4-2-3-1 (2):** Top defensive stability with double CDMs on 'Deep-Lying Playmaker / Holding' to shut down counter-attacks.\n"
+            "• **4-4-2 (Flat / Holding):** Strong wing-play balance and reliable two-striker link-up for Co-op and 1v1.\n"
+            "• **Pressing & Build-Up:** Pair Balanced or Counter build-up with controlled 60–70 defensive line height to win turnovers without exposing space behind."
+        )
+
+    # Rules & Formats (word-boundary match so 'formations' never triggers 'format')
+    if _matches_any(question_lower, ["rule", "rules", "regulation", "regulations", "format", "formats", "match duration", "halves"]):
         return (
             "Welcome to Phoenix Legends! Here are our core competitive guidelines:\n\n"
             "• **Supported Games & Modes:** EA Sports FC 27 and Konami eFootball (PES) across 1v1 Individual, Co-op Team (2v2/3v3+), and Live Auction Draft formats.\n"
@@ -445,27 +480,11 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
             "Check each tournament's 'Overview & Rules' tab (and attached PDF rulebook if available) for event-specific rules!"
         )
 
-    # EA FC tactics
-    if any(k in question_lower for k in ["fc", "formation", "tactic", "meta", "4321", "4231", "press", "high press"]):
-        return (
-            "In competitive EA Sports FC 27, the dominant tournament meta favors balanced transitions and compact midfield control:\n\n"
-            "• **4-2-1-3 / 4-3-2-1:** Premier attacking setups with quick inside-forward runs and strong central buildup.\n"
-            "• **4-2-3-1 (2):** Top defensive stability with double CDMs on 'Deep-Lying Playmaker / Holding' to shut down counter-attacks.\n"
-            "• **Pressing & Build-Up:** Pair Balanced or Counter build-up with controlled 60–70 defensive line height to win turnovers without exposing space behind."
-        )
-
-    # eFootball tactics
-    if any(k in question_lower for k in ["efootball", "pes", "possession", "quick counter", "out wide", "konami"]):
-        return (
-            "For competitive Konami eFootball (PES) gameplay on Phoenix Legends:\n\n"
-            "• **Quick Counter (e.g. Xabi Alonso / Zeitzler):** Ideal for fast vertical transitions and aggressive high pressing.\n"
-            "• **Long Ball Counter (LBC):** Best for tournament knockouts—keeps a compact low defensive block while launching rapid forward runs.\n"
-            "• **Possession Game:** Great for patient buildup, sharp-touches, and overload triangles.\n"
-            "• **Manual Defending:** Master 'Match-Up' (L2/LT) to cut passing lanes instead of over-committing with slide tackles."
-        )
-
-    # Tournament schedule, payment, or registration
-    if any(k in question_lower for k in ["register", "join", "fee", "entry", "prize", "schedule", "bracket", "pay", "qr", "screenshot"]):
+    # Tournament schedule, payment, auction, or registration
+    if _matches_any(
+        question_lower,
+        ["register", "registration", "join", "fee", "entry", "prize", "schedule", "bracket", "pay", "payment", "qr", "screenshot", "auction", "bid", "bidding"],
+    ):
         return (
             "Tournament registration is open on the Tournaments page! Open any Upcoming tournament for EA Sports FC 27 "
             "or Konami eFootball to view rules, prize pools, and register. For paid tournaments, scan the official Payment QR, "
