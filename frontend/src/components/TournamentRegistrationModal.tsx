@@ -126,37 +126,31 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
         const pesP = user?.game_profiles?.pes;
         if (pesP?.game_id) {
           setGameId(pesP.game_id);
-          setGameName(pesP.team_name || user?.username || user?.name || "");
           setOvrRating(pesP.collective_strength ? String(pesP.collective_strength) : "80");
         } else if (user?.game_profiles?.fc?.game_id) {
           setGameId("");
-          setGameName(user?.username || user?.name || "");
           setOvrRating("80");
         } else {
           setGameId(user?.game_id || "");
-          setGameName(user?.username || user?.name || "");
           setOvrRating("80");
         }
       } else if (tGameKey === "fc") {
         const fcP = user?.game_profiles?.fc;
         if (fcP?.game_id) {
           setGameId(fcP.game_id);
-          setGameName(fcP.team_name || user?.username || user?.name || "");
           setOvrRating(fcP.ovr ? String(fcP.ovr) : "80");
         } else if (user?.game_profiles?.pes?.game_id) {
           setGameId("");
-          setGameName(user?.username || user?.name || "");
           setOvrRating("80");
         } else {
           setGameId(user?.game_id || "");
-          setGameName(user?.username || user?.name || "");
           setOvrRating("80");
         }
       } else {
         setGameId(user?.game_id || "");
-        setGameName(user?.username || user?.name || "");
         setOvrRating("80");
       }
+      setGameName("");
 
       // Fetch live club availability for FCFS selection
       setLiveClubList((tournament.registration_config?.club_list || []).map(String));

@@ -135,38 +135,32 @@ export default function StandaloneRegisterPage() {
       const pesProfile = user.game_profiles?.pes;
       if (pesProfile?.game_id) {
         setGameId(pesProfile.game_id);
-        setGameName(pesProfile.team_name || user.username || user.name || "");
         if (pesProfile.collective_strength) {
           setOvrRating(String(pesProfile.collective_strength));
         }
       } else if (user.game_profiles?.fc?.game_id) {
         // User has FC linked but not PES yet — do not wrongly pre-fill FC ID
         setGameId("");
-        setGameName(user.username || user.name || "");
       } else {
         setGameId(user.game_id || "");
-        setGameName(user.username || user.name || "");
       }
     } else if (tGameKey === "fc") {
       const fcProfile = user.game_profiles?.fc;
       if (fcProfile?.game_id) {
         setGameId(fcProfile.game_id);
-        setGameName(fcProfile.team_name || user.username || user.name || "");
         if (fcProfile.ovr) {
           setOvrRating(String(fcProfile.ovr));
         }
       } else if (user.game_profiles?.pes?.game_id) {
         // User has PES linked but not FC yet — do not wrongly pre-fill PES ID
         setGameId("");
-        setGameName(user.username || user.name || "");
       } else {
         setGameId(user.game_id || "");
-        setGameName(user.username || user.name || "");
       }
     } else {
       setGameId(user.game_id || "");
-      setGameName(user.username || user.name || "");
     }
+    setGameName("");
   }, [user, tournament]);
 
   if (loadingTourney) {
