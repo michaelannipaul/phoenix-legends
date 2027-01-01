@@ -42,7 +42,7 @@ from sqlalchemy import func
 
 from app.db.session import get_db
 from app.core.config import settings
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_boss_admin
 from app.models.user import User, UserRole
 from app.models.tournament import (
     Tournament,
@@ -2101,3 +2101,57 @@ def generate_knockout_bracket(
         created_knockouts.append(final_m)
 
     return created_knockouts
+
+
+@admin_router.delete(
+    "/archived/purge",
+    summary="Permanently delete all archived/soft-deleted tournaments (Boss Admin only)",
+)
+def purge_archived_tournaments(
+    db: Session = Depends(get_db),
+    boss_user: User = Depends(require_boss_admin),
+):
+    archived_items = (
+        db.query(Tournament)
+        .filter(
+            (Tournament.is_deleted == True) | (Tournament.status == TournamentStatus.ARCHIVED)
+        )
+        .all()
+    )
+    count = len(archived_items)
+    for t in archived_items:
+        db.delete(t)
+    db.commit()
+    return {
+        "deleted_count": count,
+        "message": f"Permanently deleted {count} archived tournament(s).",
+    }
+
+
+@admin_router.delete(
+    "/{tournament_id}/permanent",
+    summary="Permanently delete a single archived tournament (Boss Admin only)",
+)
+def permanent_delete_tournament(
+    tournament_id: int,
+    db: Session = Depends(get_db),
+    boss_user: User = Depends(require_boss_admin),
+):
+    tournament = db.query(Tournament).filter(Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Tournament #{tournament_id} not found.",
+        )
+    if not tournament.is_deleted and tournament.status != TournamentStatus.ARCHIVED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only archived/soft-deleted tournaments can be permanently deleted.",
+        )
+    title = tournament.title
+    db.delete(tournament)
+    db.commit()
+    return {
+        "deleted_id": tournament_id,
+        "message": f"Tournament '{title}' (#{tournament_id}) permanently deleted.",
+    }

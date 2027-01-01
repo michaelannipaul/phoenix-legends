@@ -1081,6 +1081,16 @@ export const deleteTournamentAdmin = async (tournamentId: number) => {
   return response.data;
 };
 
+export const permanentDeleteTournamentAdmin = async (tournamentId: number) => {
+  const response = await apiClient.delete(`/admin/tournaments/${tournamentId}/permanent`);
+  return response.data;
+};
+
+export const purgeArchivedTournamentsAdmin = async () => {
+  const response = await apiClient.delete(`/admin/tournaments/archived/purge`);
+  return response.data;
+};
+
 export const getBossTournaments = async (): Promise<Tournament[]> => {
   const response = await apiClient.get<Tournament[]>(`/admin/tournaments`);
   return response.data;

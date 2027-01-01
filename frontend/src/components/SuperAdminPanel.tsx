@@ -6,6 +6,8 @@ import {
   deletePlatformUser,
   getAllPlatformUsers,
   deleteTournamentAdmin,
+  permanentDeleteTournamentAdmin,
+  purgeArchivedTournamentsAdmin,
   getBossRegistrations,
   getBossTournaments,
   updateTournamentStatusAdmin,
@@ -315,6 +317,50 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
       await Promise.all([loadTournaments(), loadRegistrations()]);
     } catch (err: any) {
       alert(`Error deleting tournament: ${err.message || "Operation failed"}`);
+    } finally {
+      setIsDeletingTourney(false);
+    }
+  };
+
+  const handlePermanentDeleteTournament = async (t: Tournament) => {
+    if (
+      !window.confirm(
+        `PERMANENTLY DELETE "${t.title}" (ID #${t.id})?\n\nThis will erase the tournament and its beta-test registrations/fixtures forever. This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setUpdatingStatusId(t.id);
+    try {
+      const res = await permanentDeleteTournamentAdmin(t.id);
+      setActionNotice(res.message || `Permanently deleted "${t.title}".`);
+      await Promise.all([loadTournaments(), loadRegistrations()]);
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || err?.message || "Failed to permanently delete tournament.");
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const handlePurgeArchivedTournaments = async () => {
+    const archivedCount = tournaments.filter(
+      (t) => t.is_deleted || (t.status || "").toUpperCase() === "ARCHIVED"
+    ).length;
+    if (archivedCount === 0) return;
+    if (
+      !window.confirm(
+        `PERMANENTLY DELETE ALL ${archivedCount} ARCHIVED TOURNAMENTS?\n\nAll archived beta-test tournaments and their registrations/fixtures will be wiped from PostgreSQL forever. Active/Upcoming tournaments will NOT be touched.`
+      )
+    ) {
+      return;
+    }
+    setIsDeletingTourney(true);
+    try {
+      const res = await purgeArchivedTournamentsAdmin();
+      setActionNotice(res.message || `Permanently deleted ${archivedCount} archived tournament(s).`);
+      await Promise.all([loadTournaments(), loadRegistrations()]);
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || err?.message || "Failed to purge archived tournaments.");
     } finally {
       setIsDeletingTourney(false);
     }
@@ -963,6 +1009,30 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
       {/* TAB 2: TOURNAMENTS CONTROL */}
       {activeTab === 'tournaments' && (
         <div className="space-y-4">
+          {tournaments.some((t) => t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED') && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-900/50 bg-red-950/20 px-4 py-3">
+              <div className="text-xs text-red-200">
+                <strong>
+                  {tournaments.filter((t) => t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED').length}
+                </strong>{' '}
+                archived tournament(s) found. You can permanently wipe them from the database.
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingTourney}
+                onClick={handlePurgeArchivedTournaments}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-red-950/50 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {isDeletingTourney
+                    ? 'Purging...'
+                    : `Purge All Archived (${tournaments.filter((t) => t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED').length})`}
+                </span>
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {tournaments.map((t) => (
               <div
@@ -1066,10 +1136,15 @@ export default function SuperAdminPanel({ currentUser }: { currentUser: any }) {
                     )}
                   </div>
                   {t.is_deleted || (t.status || '').toUpperCase() === 'ARCHIVED' ? (
-                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-950/40 text-red-400 border border-red-900/50 text-xs font-bold">
-                      <Archive className="h-3 w-3" />
-                      Archived (Audit Preserved)
-                    </span>
+                    <button
+                      type="button"
+                      disabled={updatingStatusId === t.id}
+                      onClick={() => handlePermanentDeleteTournament(t)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-600 disabled:opacity-50 text-white border border-red-500/60 text-xs font-bold transition-all shadow-sm cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete Permanently</span>
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleOpenDeleteTournamentModal(t)}
