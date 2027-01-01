@@ -249,7 +249,9 @@ export const AdminDashboard: React.FC = () => {
     try {
       const [fixtureData, regData] = await Promise.all([
         matchApi.getFixtures(tourneyId).catch(() => [] as MatchFixture[]),
-        tournamentApi.getRegistrations(tourneyId).catch(() => [] as Registration[]),
+        tournamentApi
+          .getAllRegistrationsAdmin({ tournament_id: tourneyId })
+          .catch(() => tournamentApi.getRegistrations(tourneyId).catch(() => [] as Registration[])),
       ]);
       const safeFixtures = Array.isArray(fixtureData) ? fixtureData : [];
       setFixtures(safeFixtures);
@@ -2672,7 +2674,8 @@ export const AdminDashboard: React.FC = () => {
                       <option value="">Select Competitor 1</option>
                       {registrations.map((r) => (
                         <option key={r.user_id} value={r.user_id}>
-                          {r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.user?.game_id || "No PSN"})
+                          {r.team_name ? `${r.team_name} — ` : ""}
+                          {r.player_name || r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.game_id || r.user?.game_id || "No ID"})
                         </option>
                       ))}
                     </select>
@@ -2688,7 +2691,8 @@ export const AdminDashboard: React.FC = () => {
                       <option value="">Select Competitor 2</option>
                       {registrations.map((r) => (
                         <option key={r.user_id} value={r.user_id}>
-                          {r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.user?.game_id || "No PSN"})
+                          {r.team_name ? `${r.team_name} — ` : ""}
+                          {r.player_name || r.user?.name || r.user?.username || `User #${r.user_id}`} ({r.game_id || r.user?.game_id || "No ID"})
                         </option>
                       ))}
                     </select>
@@ -2728,9 +2732,17 @@ export const AdminDashboard: React.FC = () => {
                 ) : (
                   <div className="divide-y divide-[#1e1e24] max-h-60 overflow-y-auto">
                     {registrations.map((r) => (
-                      <div key={r.id} className="py-2 flex items-center justify-between text-xs">
-                        <span className="font-semibold text-neutral-200">{r.user?.name || r.user?.username || `Competitor #${r.user_id}`}</span>
-                        <span className="text-[10px] text-neutral-500">{r.user?.game_id || "Gamer ID: N/A"}</span>
+                      <div key={r.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-neutral-200 block truncate">
+                            {r.team_name
+                              ? `${r.team_name} (${r.player_name || r.user?.name || r.user?.username || `#${r.user_id}`})`
+                              : r.player_name || r.user?.name || r.user?.username || `Competitor #${r.user_id}`}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-neutral-500 shrink-0">
+                          {r.game_id || r.user?.game_id || "Gamer ID: N/A"}
+                        </span>
                       </div>
                     ))}
                   </div>

@@ -1592,6 +1592,13 @@ def list_tournament_registrations(
             r.game_id = r.display_game_id
         if not r.game_name:
             r.game_name = r.display_game_name
+        # Force-load user & tournament before expunging so Pydantic can serialize safely
+        _ = r.user
+        _ = r.tournament
+
+    db.expunge_all()
+
+    for r in registrations:
         # Never expose private phone/WhatsApp or payment proof details on public roster
         r.contact_number = None
         r.payment_reference = None
