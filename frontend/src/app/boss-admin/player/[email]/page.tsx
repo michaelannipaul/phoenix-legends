@@ -322,7 +322,7 @@ export default function PlayerStatsPage() {
                         </span>
                       </div>
                       <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
-                        <span className="block text-[10px] text-neutral-500 uppercase">Club / Platform</span>
+                        <span className="block text-[10px] text-neutral-500 uppercase">IGN / Platform</span>
                         <span className="font-semibold text-neutral-200">
                           {stats.user.game_profiles.fc.team_name || "—"}{" "}
                           {stats.user.game_profiles.fc.platform ? `(${stats.user.game_profiles.fc.platform})` : ""}
