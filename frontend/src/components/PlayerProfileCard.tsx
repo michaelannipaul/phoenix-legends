@@ -121,6 +121,7 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
   const [gameError, setGameError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [zoomedScreenshot, setZoomedScreenshot] = useState<string | null>(null);
+  const [linkPromptGame, setLinkPromptGame] = useState<"fc" | "pes" | null>(null);
 
   useEffect(() => {
     setIdName(user.name || "");
@@ -128,6 +129,29 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
     setIdGameId(user.game_id || "");
     setIdBio(user.bio || "");
   }, [user]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const lg = params.get("linkGame");
+    if (lg === "fc" || lg === "pes") {
+      setActiveGameTab(lg);
+      setLinkPromptGame(lg);
+      const existing = user.game_profiles?.[lg] || {};
+      setEditingGame(lg);
+      setGpGameId(existing.game_id || "");
+      setGpTeamName(existing.team_name || "");
+      setGpOvr(existing.ovr ? String(existing.ovr) : "");
+      setGpStrength(existing.collective_strength ? String(existing.collective_strength) : "");
+      setGpDivision(existing.division || "");
+      setGpPlaystyle(existing.playstyle || "");
+      setGpPlatform(existing.platform || "Mobile");
+      setGameError(null);
+      setTimeout(() => {
+        document.getElementById("player-profile-card")?.scrollIntoView({ behavior: "smooth" });
+      }, 150);
+    }
+  }, [user.game_profiles]);
 
   const editsRemaining =
     typeof user.identity_edits_remaining === "number"
@@ -238,7 +262,20 @@ export const PlayerProfileCard: React.FC<PlayerProfileCardProps> = ({
     .toUpperCase();
 
   return (
-    <div className="rounded-2xl border border-[#262632] bg-gradient-to-br from-[#0e0e14] via-[#0a0a0f] to-[#120c0a] p-5 sm:p-6 shadow-2xl">
+    <div id="player-profile-card" className="rounded-2xl border border-[#262632] bg-gradient-to-br from-[#0e0e14] via-[#0a0a0f] to-[#120c0a] p-5 sm:p-6 shadow-2xl">
+      {linkPromptGame && !user.game_profiles?.[linkPromptGame]?.game_id && (
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs font-semibold text-amber-200">
+          <span className="flex items-center gap-2">
+            <Gamepad2 className="h-4 w-4 text-amber-400 shrink-0" />
+            Link your{" "}
+            <strong>{linkPromptGame === "pes" ? "eFootball (PES)" : "EA Sports FC"}</strong>{" "}
+            credentials below to unlock tournament registration!
+          </span>
+          <button onClick={() => setLinkPromptGame(null)} className="text-neutral-400 hover:text-white cursor-pointer">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {toastMsg && (
         <div className="mb-4 flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-2.5 text-xs font-semibold text-emerald-300">
           <span className="flex items-center gap-2">

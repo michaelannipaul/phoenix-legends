@@ -434,6 +434,58 @@ export default function StandaloneRegisterPage() {
           </div>
         )}
 
+        {(() => {
+          const rawG = String(tournament.game_type || (tournament as any).game || "").toLowerCase();
+          const reqGame: "fc" | "pes" | null =
+            rawG.includes("pes") || rawG.includes("efootball")
+              ? "pes"
+              : rawG.includes("fc") || rawG.includes("fifa")
+              ? "fc"
+              : null;
+          const needsLink = Boolean(
+            user && reqGame && !user.game_profiles?.[reqGame]?.game_id
+          );
+          if (needsLink && reqGame) {
+            const gameLabel = reqGame === "pes" ? "eFootball (PES)" : "EA Sports FC";
+            return (
+              <div className="mt-6 rounded-2xl border border-amber-500/40 bg-[#14110c] p-6 sm:p-8 text-center space-y-4">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-400">
+                  <Gamepad2 className="h-7 w-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-black text-white font-display uppercase">
+                    Link {gameLabel} Profile First
+                  </h2>
+                  <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
+                    You haven&apos;t linked your <strong>{gameLabel}</strong> credentials yet. Please link your{" "}
+                    {reqGame === "pes" ? "Konami ID" : "EA FC ID"} in your Dashboard first, then come back to register!
+                  </p>
+                </div>
+                <div className="pt-2">
+                  <Link
+                    href={`/dashboard?linkGame=${reqGame}`}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:brightness-110 text-white font-display text-xs font-bold uppercase tracking-wider shadow-lg shadow-orange-950/50"
+                  >
+                    Go to Dashboard &amp; Link {gameLabel}
+                  </Link>
+                </div>
+              </div>
+            );
+          }
+          return null;
+        })()}
+
+        {(!user ||
+          (() => {
+            const rawG = String(tournament.game_type || (tournament as any).game || "").toLowerCase();
+            const reqGame: "fc" | "pes" | null =
+              rawG.includes("pes") || rawG.includes("efootball")
+                ? "pes"
+                : rawG.includes("fc") || rawG.includes("fifa")
+                ? "fc"
+                : null;
+            return !reqGame || Boolean(user.game_profiles?.[reqGame]?.game_id);
+          })()) && (
         <form onSubmit={handleSubmit} className="mt-6 space-y-6 relative">
           {/* Tournament Info, Rules & Rulebook PDF */}
           {(tournament.description || tournament.rules || tournament.rulebook_pdf_url) && (
@@ -1005,6 +1057,7 @@ export default function StandaloneRegisterPage() {
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

@@ -312,7 +312,23 @@ def test_player_tournament_registration(client):
     assert res_dup.status_code == 400
     assert "already registered" in res_dup.json()["detail"]
 
-    # 3. Register for paid tournament -> status 'pending'
+    # 3. Trying to register for PES paid tournament without linking PES first -> 400
+    res_unlinked = client.post(
+        f"/api/tournaments/{paid_tournament['id']}/register",
+        headers=player_headers,
+        json=valid_payload,
+    )
+    assert res_unlinked.status_code == 400
+    assert "link your" in res_unlinked.json()["detail"].lower()
+
+    # Link PES profile, then register for paid tournament -> status 'pending'
+    link_res = client.patch(
+        "/api/auth/me/game-profiles",
+        headers=player_headers,
+        json={"game": "pes", "profile": {"game_id": "PES_STRIKER_99"}},
+    )
+    assert link_res.status_code == 200
+
     res_paid = client.post(
         f"/api/tournaments/{paid_tournament['id']}/register",
         headers=player_headers,

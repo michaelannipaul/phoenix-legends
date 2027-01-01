@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
 import { useAuth } from "@/context/AuthContext";
 import { tournamentApi, paymentApi, apiClient, formatErrorMessage } from "@/lib/apiClient";
@@ -42,6 +43,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
   onClose,
   onSuccess,
 }) => {
+  const router = useRouter();
   const { user } = useAuth();
 
   const isAuction = Boolean(tournament?.match_format === "auction" || tournament?.is_auction);
@@ -447,7 +449,70 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
           </div>
         )}
 
-        {/* Adaptive Form Body */}
+        {/* Adaptive Form Body OR Link Game Required Gate */}
+        {(() => {
+          const rawG = String(tournament.game_type || (tournament as any).game || "").toLowerCase();
+          const reqGame: "fc" | "pes" | null =
+            rawG.includes("pes") || rawG.includes("efootball")
+              ? "pes"
+              : rawG.includes("fc") || rawG.includes("fifa")
+              ? "fc"
+              : null;
+          const needsLink = Boolean(
+            user && reqGame && !user.game_profiles?.[reqGame]?.game_id
+          );
+          if (needsLink && reqGame) {
+            const gameLabel = reqGame === "pes" ? "eFootball (PES)" : "EA Sports FC";
+            return (
+              <div className="relative z-10 p-6 sm:p-8 text-center space-y-4 overflow-y-auto">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-400">
+                  <Gamepad2 className="h-7 w-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-lg font-black text-white font-display uppercase">
+                    Link {gameLabel} First
+                  </h3>
+                  <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
+                    You haven&apos;t linked your <strong>{gameLabel}</strong> credentials yet. Please link your{" "}
+                    {reqGame === "pes" ? "Konami ID" : "EA FC ID"} in your Player Profile Card first, then return to register.
+                  </p>
+                </div>
+                <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      router.push(`/dashboard?linkGame=${reqGame}`);
+                    }}
+                    className="w-full sm:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-[#ff5500] to-[#ff2200] hover:brightness-110 text-white font-display text-xs font-bold uppercase tracking-wider shadow-lg shadow-orange-950/50 cursor-pointer"
+                  >
+                    Go to Dashboard &amp; Link {gameLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#2b2b36] text-xs font-semibold text-neutral-300 hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          return null;
+        })()}
+
+        {(!user ||
+          (() => {
+            const rawG = String(tournament.game_type || (tournament as any).game || "").toLowerCase();
+            const reqGame: "fc" | "pes" | null =
+              rawG.includes("pes") || rawG.includes("efootball")
+                ? "pes"
+                : rawG.includes("fc") || rawG.includes("fifa")
+                ? "fc"
+                : null;
+            return !reqGame || Boolean(user.game_profiles?.[reqGame]?.game_id);
+          })()) && (
         <form onSubmit={handleSubmit} className="relative z-10 p-4 sm:p-6 space-y-5 flex-1 overflow-y-auto">
           {/* Tournament Info, Rules & Rulebook PDF */}
           {(tournament.description || tournament.rules || tournament.rulebook_pdf_url) && (
@@ -1220,6 +1285,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
             </motion.button>
           </div>
         </form>
+        )}
       </motion.div>
     </div>
   );

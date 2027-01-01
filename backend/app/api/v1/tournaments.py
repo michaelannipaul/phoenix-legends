@@ -435,6 +435,18 @@ def register_for_tournament(
             detail="Current OVR / Rating is required.",
         )
 
+    # Require linking the tournament's game first if user already has another game linked
+    raw_game_type_chk = getattr(tournament, "game_type", None) or getattr(tournament, "game", None)
+    game_str_chk = (raw_game_type_chk.value if hasattr(raw_game_type_chk, "value") else str(raw_game_type_chk or "")).lower()
+    t_game_key_chk = "pes" if ("pes" in game_str_chk or "efootball" in game_str_chk or "konami" in game_str_chk) else ("fc" if ("fc" in game_str_chk or "fifa" in game_str_chk) else None)
+    user_profiles = dict(getattr(current_user, "game_profiles", None) or {})
+    if t_game_key_chk and user_profiles and not (user_profiles.get(t_game_key_chk) or {}).get("game_id"):
+        label = "eFootball (PES)" if t_game_key_chk == "pes" else "EA Sports FC"
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Please link your {label} profile in your Dashboard before registering for a {label} tournament.",
+        )
+
     # Sync and update player profile with the latest verified details
     current_user.name = submitted_name
     current_user.game_id = submitted_game_id
