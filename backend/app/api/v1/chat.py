@@ -25,6 +25,7 @@ from app.core.security import decode_access_token
 from app.api.deps import require_admin, get_optional_current_user, get_current_user
 from app.models.user import User, UserRole
 from app.models.support_ticket import SupportTicket
+from app.models.tournament import Tournament, TournamentStatus, GameType
 from app.schemas.support_ticket import (
     ChatAskPayload,
     ChatAskResponse,
@@ -428,7 +429,45 @@ def _matches_any(text: str, keywords: list[str]) -> bool:
     return False
 
 
-def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
+def _get_live_tournaments_summary(db: Optional[Session], game_filter: Optional[str] = None) -> str:
+    """Fetch active/upcoming tournaments from the database for accurate AI responses."""
+    if db is None:
+        return (
+            "Check the **Tournaments** page to view all live and upcoming EA Sports FC 27 "
+            "and Konami eFootball (PES) events, prize pools, and registration details!"
+        )
+    query = db.query(Tournament).filter(
+        Tournament.is_deleted == False,
+        Tournament.status.in_([TournamentStatus.UPCOMING, TournamentStatus.ONGOING]),
+    )
+    if game_filter == "FC":
+        query = query.filter(Tournament.game_type == GameType.FC)
+    elif game_filter == "PES":
+        query = query.filter(Tournament.game_type == GameType.PES)
+
+    items = query.order_by(Tournament.start_date.asc()).limit(8).all()
+    if not items:
+        label = "EA Sports FC 27" if game_filter == "FC" else ("Konami eFootball (PES)" if game_filter == "PES" else "Phoenix Legends")
+        return (
+            f"There are currently **no open Upcoming or Ongoing {label} tournaments** right now.\n\n"
+            "Keep an eye on the **Tournaments** page and join our **Phoenix Legends Family** WhatsApp community for the next tournament announcement!"
+        )
+
+    lines = []
+    for t in items:
+        g_label = "EA FC 27" if (t.game_type == GameType.FC or str(t.game_type).upper() == "FC") else "eFootball PES"
+        fmt = "Live Auction" if t.is_auction or t.match_format == "auction" else (f"{t.team_size or 2}v{t.team_size or 2} Co-op" if t.match_format == "coop" else "1v1 Solo")
+        fee_txt = "FREE" if not t.entry_fee else f"₹{t.entry_fee}"
+        prize_txt = f"₹{int(t.prize_pool):,}" if t.prize_pool else "TBD"
+        st_txt = t.status.value if hasattr(t.status, "value") else str(t.status)
+        lines.append(f"• **{t.title}** ({g_label} • {fmt} • {st_txt}) — Entry: **{fee_txt}** | Prize Pool: **{prize_txt}**")
+
+    header = f"Here are the current **{game_filter or 'Live & Upcoming'}** tournaments on Phoenix Legends:\n\n"
+    footer = "\n\nOpen the **Tournaments** page to view rules and register (for paid events, scan the UPI QR and upload your payment screenshot)."
+    return header + "\n".join(lines) + footer
+
+
+def _handle_local_esports_fallback(question_lower: str, db: Optional[Session] = None) -> Optional[str]:
     """
     Intelligent tactical and rulebook fallback for Phoenix Legends esports queries
     when external LLM quota is exhausted or unreachable.
@@ -441,7 +480,24 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
     if _matches_any(question_lower, illegal_terms):
         return ESCALATE_PROMPT_TRIGGER
 
-    # eFootball / PES tactics (check before general FC formations so 'eFootball formations' hits PES)
+    # 1. Live Events, Tournaments, Schedule, Registration, Payment & Auctions (check BEFORE tactics!)
+    if _matches_any(
+        question_lower,
+        [
+            "event", "events", "tournament", "tournaments", "upcoming", "ongoing",
+            "new", "live", "register", "registration", "join", "fee", "entry",
+            "prize", "schedule", "bracket", "pay", "payment", "qr", "screenshot",
+            "auction", "bid", "bidding",
+        ],
+    ):
+        game_filter = None
+        if _matches_any(question_lower, ["fc", "fc27", "fifa"]):
+            game_filter = "FC"
+        elif _matches_any(question_lower, ["pes", "efootball", "konami"]):
+            game_filter = "PES"
+        return _get_live_tournaments_summary(db, game_filter=game_filter)
+
+    # 2. eFootball / PES tactics & tips (check before general FC formations so 'eFootball formations' hits PES)
     if _matches_any(
         question_lower,
         ["efootball", "pes", "possession", "quick counter", "long ball counter", "out wide", "konami"],
@@ -455,10 +511,10 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
             "• **Manual Defending:** Master 'Match-Up' to cut passing lanes instead of over-committing with slide tackles."
         )
 
-    # EA FC tactics & formations
+    # 3. EA FC tactics & formations
     if _matches_any(
         question_lower,
-        ["fc", "fc 27", "fc27", "formation", "formations", "tactic", "tactics", "meta", "4321", "4231", "4213", "press", "high press", "ovr"],
+        ["formation", "formations", "tactic", "tactics", "meta", "4321", "4231", "4213", "press", "high press", "ovr", "tips", "squad"],
     ):
         return (
             "In competitive EA Sports FC 27, the dominant tournament meta favors balanced transitions and compact midfield control:\n\n"
@@ -468,7 +524,7 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
             "• **Pressing & Build-Up:** Pair Balanced or Counter build-up with controlled 60–70 defensive line height to win turnovers without exposing space behind."
         )
 
-    # Rules & Formats (word-boundary match so 'formations' never triggers 'format')
+    # 4. Rules & Formats (word-boundary match so 'formations' never triggers 'format')
     if _matches_any(question_lower, ["rule", "rules", "regulation", "regulations", "format", "formats", "match duration", "halves"]):
         return (
             "Welcome to Phoenix Legends! Here are our core competitive guidelines:\n\n"
@@ -478,17 +534,6 @@ def _handle_local_esports_fallback(question_lower: str) -> Optional[str]:
             "• **Results Verification:** Both participants must capture a clear post-match screenshot showing final stats & score.\n"
             "• **Knockouts:** Extra Time & Penalties decide tied elimination bracket matches.\n\n"
             "Check each tournament's 'Overview & Rules' tab (and attached PDF rulebook if available) for event-specific rules!"
-        )
-
-    # Tournament schedule, payment, auction, or registration
-    if _matches_any(
-        question_lower,
-        ["register", "registration", "join", "fee", "entry", "prize", "schedule", "bracket", "pay", "payment", "qr", "screenshot", "auction", "bid", "bidding"],
-    ):
-        return (
-            "Tournament registration is open on the Tournaments page! Open any Upcoming tournament for EA Sports FC 27 "
-            "or Konami eFootball to view rules, prize pools, and register. For paid tournaments, scan the official Payment QR, "
-            "upload your payment screenshot, and an Admin will verify and approve your slot!"
         )
 
     # Unknown or outside bounds -> Trigger escalation
@@ -531,7 +576,12 @@ def ask_ai_support(
             for model_name in candidate_models:
                 try:
                     model = genai.GenerativeModel(model_name, system_instruction=AI_SYSTEM_INSTRUCTION)
-                    response = model.generate_content(raw_message)
+                    live_summary = _get_live_tournaments_summary(db)
+                    prompt_with_context = (
+                        f"Live Phoenix Legends Tournaments Context:\n{live_summary}\n\n"
+                        f"User Question: {raw_message}"
+                    )
+                    response = model.generate_content(prompt_with_context)
                     if response and response.text:
                         ai_response_text = response.text.strip()
                         break
@@ -555,7 +605,7 @@ def ask_ai_support(
             should_escalate = True
     else:
         # Evaluate local esports helper fallback
-        fallback_result = _handle_local_esports_fallback(raw_message.lower())
+        fallback_result = _handle_local_esports_fallback(raw_message.lower(), db=db)
         if fallback_result == ESCALATE_PROMPT_TRIGGER:
             should_escalate = True
         else:

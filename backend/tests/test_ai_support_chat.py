@@ -137,6 +137,17 @@ def test_ai_chat_tactical_query(client):
     assert "4-3-2-1" in d2["response"] or "4-2-3-1" in d2["response"]
     assert "core competitive guidelines" not in d2["response"].lower()
 
+    # Event/tournament query ("new events in fc") must return live tournament status, NOT formations
+    res3 = client.post(
+        "/api/chat/ask",
+        json={"message": "new events in fc"},
+    )
+    assert res3.status_code == 200
+    d3 = res3.json()
+    assert d3["escalated"] is False
+    assert "4-3-2-1" not in d3["response"]
+    assert "tournaments" in d3["response"].lower()
+
 
 def test_ai_chat_escalation_and_ticket_creation(client, db_session, player_headers, test_player_user):
     """Test out-of-bounds/illegal query intercepts and creates a SupportTicket for the user."""
