@@ -19,7 +19,19 @@ import {
   CheckCircle2,
   Clock,
   Percent,
+  Gamepad2,
 } from "lucide-react";
+
+interface GameProfileInfo {
+  game_id?: string | null;
+  team_name?: string | null;
+  ovr?: number | null;
+  collective_strength?: number | null;
+  division?: string | null;
+  playstyle?: string | null;
+  platform?: string | null;
+  updated_at?: string | null;
+}
 
 interface PlayerStatsData {
   user: {
@@ -28,6 +40,13 @@ interface PlayerStatsData {
     email: string;
     phone: string;
     username: string;
+    game_id?: string | null;
+    bio?: string | null;
+    game_profiles?: {
+      fc?: GameProfileInfo;
+      pes?: GameProfileInfo;
+      [key: string]: GameProfileInfo | undefined;
+    };
     role: string;
     created_at: string | null;
   };
@@ -248,6 +267,128 @@ export default function PlayerStatsPage() {
                 <span>0% Losses</span>
                 <span>{stats.match_wins} Victories / {stats.total_matches} Total</span>
                 <span>100% Dominance</span>
+              </div>
+            </div>
+
+            {/* Dual-Game Esports Credentials (EA Sports FC & eFootball PES) */}
+            <div className="p-6 rounded-2xl border border-neutral-800 bg-[#0e0e14] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800/80 pb-3">
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
+                  <Gamepad2 className="h-4 w-4 text-[#ff5500]" />
+                  Esports Game Profiles &amp; Credentials
+                </h2>
+                {stats.user.game_id && (
+                  <span className="text-xs font-mono text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 px-2.5 py-1 rounded-lg">
+                    Primary ID: {stats.user.game_id}
+                  </span>
+                )}
+              </div>
+
+              {stats.user.bio && (
+                <p className="text-xs text-neutral-300 bg-black/40 border border-neutral-800 rounded-xl p-3">
+                  {stats.user.bio}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* EA Sports FC Card */}
+                <div className="rounded-xl border border-cyan-500/30 bg-[#0a0d14] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
+                      EA Sports FC
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        stats.user.game_profiles?.fc?.game_id
+                          ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                          : "bg-neutral-800 text-neutral-500"
+                      }`}
+                    >
+                      {stats.user.game_profiles?.fc?.game_id ? "Linked" : "Not Linked"}
+                    </span>
+                  </div>
+                  {stats.user.game_profiles?.fc?.game_id ? (
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">EA FC ID</span>
+                        <span className="font-mono font-bold text-white break-all">
+                          {stats.user.game_profiles.fc.game_id}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Squad OVR</span>
+                        <span className="font-bold text-[#ff7722]">
+                          {stats.user.game_profiles.fc.ovr || "—"}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Club / Platform</span>
+                        <span className="font-semibold text-neutral-200">
+                          {stats.user.game_profiles.fc.team_name || "—"}{" "}
+                          {stats.user.game_profiles.fc.platform ? `(${stats.user.game_profiles.fc.platform})` : ""}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Division / Style</span>
+                        <span className="font-semibold text-emerald-300">
+                          {stats.user.game_profiles.fc.division || "—"}
+                          {stats.user.game_profiles.fc.playstyle ? ` • ${stats.user.game_profiles.fc.playstyle}` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-neutral-500 italic">No EA Sports FC credentials linked yet.</p>
+                  )}
+                </div>
+
+                {/* eFootball PES Card */}
+                <div className="rounded-xl border border-amber-500/30 bg-[#120e0a] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      Konami eFootball (PES)
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        stats.user.game_profiles?.pes?.game_id
+                          ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                          : "bg-neutral-800 text-neutral-500"
+                      }`}
+                    >
+                      {stats.user.game_profiles?.pes?.game_id ? "Linked" : "Not Linked"}
+                    </span>
+                  </div>
+                  {stats.user.game_profiles?.pes?.game_id ? (
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Konami ID</span>
+                        <span className="font-mono font-bold text-white break-all">
+                          {stats.user.game_profiles.pes.game_id}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Collective Strength</span>
+                        <span className="font-bold text-[#ff7722]">
+                          {stats.user.game_profiles.pes.collective_strength || "—"}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Dream Team</span>
+                        <span className="font-semibold text-neutral-200">
+                          {stats.user.game_profiles.pes.team_name || "—"}
+                        </span>
+                      </div>
+                      <div className="bg-black/40 rounded-lg p-2.5 border border-neutral-800/80">
+                        <span className="block text-[10px] text-neutral-500 uppercase">Division / Style</span>
+                        <span className="font-semibold text-emerald-300">
+                          {stats.user.game_profiles.pes.division || "—"}
+                          {stats.user.game_profiles.pes.playstyle ? ` • ${stats.user.game_profiles.pes.playstyle}` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-neutral-500 italic">No eFootball (PES) credentials linked yet.</p>
+                  )}
+                </div>
               </div>
             </div>
           </>
