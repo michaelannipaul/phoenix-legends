@@ -198,6 +198,8 @@ export default function StandaloneRegisterPage() {
   const isCoop = Boolean(tournament.match_format === "coop");
   const teamSize = tournament.team_size || (isCoop ? 2 : 1);
   const regConfig = tournament.registration_config || {};
+  const clubList: string[] = (regConfig.club_list || []).map((c) => String(c).trim()).filter(Boolean);
+  const takenClubSet = new Set((tournament.taken_clubs || []).map((c) => c.toLowerCase()));
   const customFields: RegistrationCustomField[] = regConfig.custom_fields || [];
 
   const handleAddPlayer = () => {
@@ -241,10 +243,15 @@ export default function StandaloneRegisterPage() {
     if (!gameName.trim()) errors.gameName = "In-Game Name (IGN) is required.";
     if (!isAvailableToPlay) errors.checkbox = "Please confirm availability to play.";
 
-    if (isCoop) {
-      if (regConfig.require_team_name !== false && (!teamName || teamName.trim().length < 2)) {
-        errors.teamName = "Team Squad Name is required (min 2 characters).";
+    if (clubList.length > 0) {
+      if (!teamName.trim()) {
+        errors.teamName = "Please select an available club from the shortlist.";
+      } else if (takenClubSet.has(teamName.trim().toLowerCase())) {
+        errors.teamName = `"${teamName}" was just claimed. Please pick another club.`;
       }
+    }
+
+    if (isCoop) {
       teammates.forEach((tm, idx) => {
         if (!tm.name.trim()) errors[`partner_${idx}_name`] = `Partner #${idx + 2} name is required.`;
         if (!tm.game_id.trim()) errors[`partner_${idx}_gameId`] = `Partner #${idx + 2} Game ID is required.`;
@@ -357,11 +364,11 @@ export default function StandaloneRegisterPage() {
     gameId.trim().length >= 2 &&
     gameName.trim().length >= 2 &&
     isAvailableToPlay &&
-    (!isCoop || (regConfig.require_team_name === false || teamName.trim().length >= 2)) &&
+    (clubList.length === 0 || (teamName.trim().length > 0 && !takenClubSet.has(teamName.trim().toLowerCase()))) &&
     (!tournament.requires_squad_registration || isAuction || (squadPlayers.length >= 1 && squadPlayers.length <= 25));
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6 pb-20 animate-fade-in">
+    <div className="max-w-3xl mx-auto px-3 sm:px-0 space-y-5 sm:space-y-6 pb-24 animate-fade-in">
       {/* Back button */}
       <div className="flex items-center justify-between">
         <Link
@@ -489,34 +496,89 @@ export default function StandaloneRegisterPage() {
 
           {/* Co-op Mode Banner */}
           {isCoop && (
-            <div className="p-4 rounded-xl bg-indigo-950/20 border border-indigo-500/30 space-y-3">
+            <div className="p-4 rounded-xl bg-indigo-950/20 border border-indigo-500/30 space-y-2">
               <div className="flex items-center gap-2 text-indigo-300 font-display font-bold text-xs uppercase tracking-wider">
                 <Users className="w-4 h-4 text-indigo-400" />
                 <span>{`${teamSize}v${teamSize} Co-op Team Registration`}</span>
               </div>
               <p className="text-xs text-neutral-300 leading-relaxed">
-                As Team Captain, register your squad name and roster details below.
+                As Team Captain, register your club/squad and teammate roster below.
               </p>
-
-              {regConfig.require_team_name !== false && (
-                <div className="pt-2">
-                  <label className="block text-xs font-bold text-neutral-200 uppercase tracking-wider mb-1">
-                    Team Squad Name <span className="text-[#ff5500]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="e.g. Phoenix Titans"
-                    className="w-full bg-[#181822] text-white px-3.5 py-2.5 rounded-xl border border-[#2c2c3c] text-sm focus:outline-none focus:border-indigo-400"
-                  />
-                  {validationErrors.teamName && (
-                    <p className="text-[11px] text-red-400 font-medium mt-1">{validationErrors.teamName}</p>
-                  )}
-                </div>
-              )}
             </div>
           )}
+
+          {/* Unified Club / Team Selection (FCFS Shortlist OR Custom Name) */}
+          <div className="p-4 sm:p-5 rounded-xl bg-[#14141d] border border-[#262635] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#222232] pb-2">
+              <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider font-display flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5 text-[#ff5500]" />
+                <span>
+                  {clubList.length > 0
+                    ? "Select Your Club (First-Come, First-Served) *"
+                    : "Club / Team Name (Optional Custom Name)"}
+                </span>
+              </span>
+              {clubList.length > 0 && (
+                <span className="text-[10px] font-mono text-neutral-400">
+                  {clubList.filter((c) => !takenClubSet.has(c.toLowerCase())).length} / {clubList.length} available
+                </span>
+              )}
+            </div>
+
+            {clubList.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {clubList.map((club) => {
+                  const isTaken = takenClubSet.has(club.toLowerCase());
+                  const isSelected = teamName.toLowerCase() === club.toLowerCase();
+                  return (
+                    <button
+                      key={club}
+                      type="button"
+                      disabled={isTaken}
+                      onClick={() => {
+                        setTeamName(club);
+                        setValidationErrors((prev) => {
+                          const copy = { ...prev };
+                          delete copy.teamName;
+                          return copy;
+                        });
+                      }}
+                      className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-left text-xs font-bold transition-all flex items-center justify-between gap-2 ${
+                        isTaken
+                          ? "bg-[#0d0d12] border-[#1f1f28] text-neutral-600 cursor-not-allowed line-through"
+                          : isSelected
+                          ? "bg-gradient-to-r from-[#ff5500]/25 to-amber-500/15 border-[#ff5500] text-white shadow-[0_0_14px_rgba(255,85,0,0.3)] cursor-pointer"
+                          : "bg-[#181822] border-[#2c2c3c] text-neutral-200 hover:border-cyan-400/50 active:scale-[0.98] cursor-pointer"
+                      }`}
+                    >
+                      <span className="truncate">{club}</span>
+                      {isTaken ? (
+                        <span className="shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-red-400 no-underline">
+                          Taken
+                        </span>
+                      ) : isSelected ? (
+                        <Check className="w-3.5 h-3.5 shrink-0 text-[#ff7722]" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div>
+                <input
+                  type="text"
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="Enter your fancy / esports team or club name (e.g. Phoenix Titans)"
+                  className="w-full bg-[#181822] text-white px-3.5 py-3 rounded-xl border border-[#2c2c3c] text-sm focus:outline-none focus:border-[#ff5500]"
+                />
+              </div>
+            )}
+
+            {validationErrors.teamName && (
+              <p className="text-[11px] text-red-400 font-medium">{validationErrors.teamName}</p>
+            )}
+          </div>
 
           {/* Captain / Solo Competitor Details */}
           <div className="space-y-4 p-5 rounded-xl bg-[#14141d] border border-[#262635]">

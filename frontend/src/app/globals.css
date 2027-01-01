@@ -24,6 +24,8 @@
 
 html {
   background-color: #07070b;
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {

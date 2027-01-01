@@ -17,6 +17,7 @@ export interface TournamentRegistrationConfig {
   allow_team_registration?: boolean;
   team_size?: number;
   require_team_name?: boolean;
+  club_list?: string[];
   teammate_fields?: string[];
   auction_banner_note?: string;
   custom_fields?: RegistrationCustomField[];
@@ -107,6 +108,7 @@ export interface Tournament {
   created_at?: string;
   is_deleted?: boolean;
   registered_players_count: number;
+  taken_clubs?: string[];
   max_players?: number;
   format?: string;
   banner_url?: string;

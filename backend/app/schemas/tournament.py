@@ -5,7 +5,7 @@ Validates tournament creation/updates and structures tournament list/detail resp
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field, ConfigDict
 from app.models.tournament import GameType, TournamentStatus, TournamentFormat, KnockoutFormat
 
@@ -121,6 +121,7 @@ class TournamentResponse(TournamentBase):
     is_deleted: bool = False
     created_at: datetime
     registered_players_count: int = Field(default=0, description="Total number of registered competitors")
+    taken_clubs: List[str] = Field(default_factory=list, description="Clubs already claimed on first-come, first-served basis")
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -70,7 +70,7 @@ admin_router = APIRouter(prefix="/admin/tournaments", tags=["Admin Tournaments"]
 MAX_RULEBOOK_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
-def _serialize_tournament(t: Tournament, reg_count: int) -> TournamentResponse:
+def _serialize_tournament(t: Tournament, reg_count: int, taken_clubs: Optional[List[str]] = None) -> TournamentResponse:
     """Serialize a Tournament ORM row into a TournamentResponse."""
     is_auc = bool(getattr(t, "is_auction", False))
     default_fmt = "auction" if is_auc else "individual"
@@ -97,6 +97,7 @@ def _serialize_tournament(t: Tournament, reg_count: int) -> TournamentResponse:
         is_deleted=bool(getattr(t, "is_deleted", False)),
         created_at=t.created_at,
         registered_players_count=reg_count,
+        taken_clubs=taken_clubs or [],
     )
 
 
@@ -452,15 +453,41 @@ def register_for_tournament(
     submitted_teammates = payload.teammates or []
     submitted_custom_responses = payload.custom_responses or {}
 
+    # Unified Club / Team Name Selection (FCFS if organiser set club_list, otherwise free custom name)
+    raw_club_list = reg_cfg.get("club_list") or []
+    club_list = [str(c).strip() for c in raw_club_list if str(c).strip()]
+    if club_list:
+        if not submitted_team_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please select an available club from the tournament's shortlisted club list.",
+            )
+        club_lookup = {c.lower(): c for c in club_list}
+        canonical_club = club_lookup.get(submitted_team_name.lower())
+        if not canonical_club:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"'{submitted_team_name}' is not in this tournament's official club list.",
+            )
+        already_taken = (
+            db.query(Registration)
+            .filter(
+                Registration.tournament_id == tournament.id,
+                Registration.is_deleted == False,
+                Registration.team_name.isnot(None),
+                func.lower(Registration.team_name) == canonical_club.lower(),
+            )
+            .first()
+        )
+        if already_taken:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Club '{canonical_club}' has already been claimed by another participant! Please pick another available club.",
+            )
+        submitted_team_name = canonical_club
+
     # Co-op / Team validations
     if t_format == "coop" or t_size > 1:
-        require_team_name = reg_cfg.get("require_team_name", True)
-        if require_team_name:
-            if not submitted_team_name or len(submitted_team_name) < 2:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Team Name is required for Co-op tournament registration (minimum 2 characters).",
-                )
         needed_partners = max(1, t_size - 1)
         if len(submitted_teammates) < needed_partners:
             raise HTTPException(
@@ -1051,7 +1078,52 @@ def get_tournament(tournament_id: int, db: Session = Depends(get_db)) -> Tournam
         or 0
     )
 
-    return _serialize_tournament(tournament, reg_count)
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+
+    return _serialize_tournament(tournament, reg_count, taken_clubs=taken_clubs)
+
+
+@router.get(
+    "/{tournament_id}/available-clubs",
+    summary="Get shortlisted and available clubs for a tournament (FCFS)",
+)
+def get_tournament_available_clubs(tournament_id: int, db: Session = Depends(get_db)):
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+    ).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+    club_list = [str(c).strip() for c in (reg_cfg.get("club_list") or []) if str(c).strip()]
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+    taken_lower = {c.lower() for c in taken_clubs}
+    available_clubs = [c for c in club_list if c.lower() not in taken_lower]
+
+    return {
+        "club_list": club_list,
+        "taken_clubs": taken_clubs,
+        "available_clubs": available_clubs,
+    }
 
 
 @router.patch(
@@ -1133,7 +1205,52 @@ def update_tournament(
         .scalar()
         or 0
     )
-    return _serialize_tournament(tournament, reg_count)
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+
+    return _serialize_tournament(tournament, reg_count, taken_clubs=taken_clubs)
+
+
+@router.get(
+    "/{tournament_id}/available-clubs",
+    summary="Get shortlisted and available clubs for a tournament (FCFS)",
+)
+def get_tournament_available_clubs(tournament_id: int, db: Session = Depends(get_db)):
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+    ).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+    club_list = [str(c).strip() for c in (reg_cfg.get("club_list") or []) if str(c).strip()]
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+    taken_lower = {c.lower() for c in taken_clubs}
+    available_clubs = [c for c in club_list if c.lower() not in taken_lower]
+
+    return {
+        "club_list": club_list,
+        "taken_clubs": taken_clubs,
+        "available_clubs": available_clubs,
+    }
 
 
 @router.patch(
@@ -1175,7 +1292,52 @@ def patch_tournament_status(
         .scalar() or 0
     )
 
-    return _serialize_tournament(tournament, reg_count)
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+
+    return _serialize_tournament(tournament, reg_count, taken_clubs=taken_clubs)
+
+
+@router.get(
+    "/{tournament_id}/available-clubs",
+    summary="Get shortlisted and available clubs for a tournament (FCFS)",
+)
+def get_tournament_available_clubs(tournament_id: int, db: Session = Depends(get_db)):
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+    ).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+    club_list = [str(c).strip() for c in (reg_cfg.get("club_list") or []) if str(c).strip()]
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+    taken_lower = {c.lower() for c in taken_clubs}
+    available_clubs = [c for c in club_list if c.lower() not in taken_lower]
+
+    return {
+        "club_list": club_list,
+        "taken_clubs": taken_clubs,
+        "available_clubs": available_clubs,
+    }
 
 
 def _sanitize_pdf_filename(raw_name: Optional[str], tournament_id: int) -> str:
@@ -1232,7 +1394,52 @@ async def upload_tournament_rulebook_pdf(
         .scalar()
         or 0
     )
-    return _serialize_tournament(tournament, reg_count)
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+
+    return _serialize_tournament(tournament, reg_count, taken_clubs=taken_clubs)
+
+
+@router.get(
+    "/{tournament_id}/available-clubs",
+    summary="Get shortlisted and available clubs for a tournament (FCFS)",
+)
+def get_tournament_available_clubs(tournament_id: int, db: Session = Depends(get_db)):
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+    ).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+    club_list = [str(c).strip() for c in (reg_cfg.get("club_list") or []) if str(c).strip()]
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+    taken_lower = {c.lower() for c in taken_clubs}
+    available_clubs = [c for c in club_list if c.lower() not in taken_lower]
+
+    return {
+        "club_list": club_list,
+        "taken_clubs": taken_clubs,
+        "available_clubs": available_clubs,
+    }
 
 
 @router.get(
@@ -1302,7 +1509,52 @@ def delete_tournament_rulebook_pdf(
         .scalar()
         or 0
     )
-    return _serialize_tournament(tournament, reg_count)
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+
+    return _serialize_tournament(tournament, reg_count, taken_clubs=taken_clubs)
+
+
+@router.get(
+    "/{tournament_id}/available-clubs",
+    summary="Get shortlisted and available clubs for a tournament (FCFS)",
+)
+def get_tournament_available_clubs(tournament_id: int, db: Session = Depends(get_db)):
+    tournament = db.query(Tournament).filter(
+        Tournament.id == tournament_id,
+        Tournament.is_deleted == False,
+    ).first()
+    if not tournament:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+
+    reg_cfg = getattr(tournament, "registration_config", None) or {}
+    club_list = [str(c).strip() for c in (reg_cfg.get("club_list") or []) if str(c).strip()]
+    taken_rows = (
+        db.query(Registration.team_name)
+        .filter(
+            Registration.tournament_id == tournament.id,
+            Registration.is_deleted == False,
+            Registration.team_name.isnot(None),
+        )
+        .all()
+    )
+    taken_clubs = [str(row[0]).strip() for row in taken_rows if row[0] and str(row[0]).strip()]
+    taken_lower = {c.lower() for c in taken_clubs}
+    available_clubs = [c for c in club_list if c.lower() not in taken_lower]
+
+    return {
+        "club_list": club_list,
+        "taken_clubs": taken_clubs,
+        "available_clubs": available_clubs,
+    }
 
 
 @router.get(

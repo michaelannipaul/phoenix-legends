@@ -170,7 +170,7 @@ export const AdminDashboard: React.FC = () => {
   const [tourneyDefaultPurse, setTourneyDefaultPurse] = useState<number>(100.0);
   const [tourneyMatchFormat, setTourneyMatchFormat] = useState<MatchFormat>("individual");
   const [tourneyTeamSize, setTourneyTeamSize] = useState<number>(1);
-  const [tourneyRequireTeamName, setTourneyRequireTeamName] = useState<boolean>(true);
+  const [tourneyClubListText, setTourneyClubListText] = useState<string>("");
   const [tourneyAuctionBannerNote, setTourneyAuctionBannerNote] = useState<string>("");
   const [tourneyDescription, setTourneyDescription] = useState<string>("");
   const [tourneyRules, setTourneyRules] = useState<string>("");
@@ -581,7 +581,6 @@ export const AdminDashboard: React.FC = () => {
       setTourneyGameType("PES");
       setTourneyMatchFormat("coop");
       setTourneyTeamSize(2);
-      setTourneyRequireTeamName(true);
       setTourneyIsAuction(false);
       setTourneyFormatType("Knockout");
       setTourneyCustomFields([
@@ -620,7 +619,6 @@ export const AdminDashboard: React.FC = () => {
       setTourneyGameType("FC");
       setTourneyMatchFormat("coop");
       setTourneyTeamSize(2);
-      setTourneyRequireTeamName(true);
       setTourneyIsAuction(false);
       setTourneyFormatType("Knockout");
       setTourneyCustomFields([
@@ -675,11 +673,11 @@ export const AdminDashboard: React.FC = () => {
 
     const cfg = tourney.registration_config;
     if (cfg) {
-      setTourneyRequireTeamName(cfg.require_team_name ?? true);
+      setTourneyClubListText((cfg.club_list || []).join(", "));
       setTourneyAuctionBannerNote(cfg.auction_banner_note || "");
       setTourneyCustomFields(cfg.custom_fields || []);
     } else {
-      setTourneyRequireTeamName(true);
+      setTourneyClubListText("");
       setTourneyAuctionBannerNote("");
       setTourneyCustomFields([]);
     }
@@ -728,10 +726,20 @@ export const AdminDashboard: React.FC = () => {
     const isAuction = tourneyMatchFormat === "auction" || tourneyIsAuction;
     const finalTeamSize = tourneyMatchFormat === "coop" ? Math.max(2, tourneyTeamSize) : 1;
 
+    const parsedClubList = Array.from(
+      new Set(
+        tourneyClubListText
+          .split(/[,\n]+/)
+          .map((c) => c.trim())
+          .filter(Boolean)
+      )
+    );
+
     const regConfig: TournamentRegistrationConfig = {
       allow_team_registration: tourneyMatchFormat === "coop",
       team_size: finalTeamSize,
-      require_team_name: tourneyMatchFormat === "coop" ? tourneyRequireTeamName : false,
+      require_team_name: parsedClubList.length > 0 || tourneyMatchFormat === "coop",
+      club_list: parsedClubList,
       teammate_fields: ["player_name", "game_id", "game_name", "contact_number"],
       custom_fields: tourneyCustomFields,
       auction_banner_note: isAuction ? tourneyAuctionBannerNote : undefined,
@@ -1449,39 +1457,52 @@ export const AdminDashboard: React.FC = () => {
                     <span>Co-op / Team Registration Configuration</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
-                        Team Size (Players)
-                      </label>
-                      <input
-                        type="number"
-                        min="2"
-                        max="11"
-                        value={tourneyTeamSize}
-                        onChange={(e) => setTourneyTeamSize(Math.max(2, parseInt(e.target.value) || 2))}
-                        className="w-full bg-[#1b1b26] text-white px-3 py-2 rounded-lg border border-[#2f2f42] text-xs font-semibold focus:outline-none focus:border-indigo-500"
-                      />
-                      <span className="text-[10px] text-neutral-500">e.g. 2 for 2v2, 3 for 3v3</span>
-                    </div>
-
-                    <div className="flex flex-col justify-center">
-                      <label className="text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1 flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={tourneyRequireTeamName}
-                          onChange={(e) => setTourneyRequireTeamName(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-indigo-500 rounded cursor-pointer"
-                        />
-                        <span>Require Team Name</span>
-                      </label>
-                      <span className="text-[10px] text-neutral-500">
-                        Leader submits team squad name upon entry
-                      </span>
-                    </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-300 uppercase tracking-wider mb-1">
+                      Team Size (Players)
+                    </label>
+                    <input
+                      type="number"
+                      min="2"
+                      max="11"
+                      value={tourneyTeamSize}
+                      onChange={(e) => setTourneyTeamSize(Math.max(2, parseInt(e.target.value) || 2))}
+                      className="w-full bg-[#1b1b26] text-white px-3 py-2 rounded-lg border border-[#2f2f42] text-xs font-semibold focus:outline-none focus:border-indigo-500"
+                    />
+                    <span className="text-[10px] text-neutral-500">e.g. 2 for 2v2, 3 for 3v3</span>
                   </div>
                 </div>
               )}
+
+              {/* Unified Club / Team Shortlist (FCFS) */}
+              <div className="p-3.5 rounded-xl bg-[#14141d] border border-[#262635] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-[11px] font-bold text-cyan-300 uppercase tracking-wider">
+                    Club / Team Shortlist (Optional — First-Come, First-Served)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTourneyClubListText(
+                        "Real Madrid, FC Barcelona, Manchester City, Arsenal, Bayern Munich, Liverpool, PSG, Inter Milan, AC Milan, Juventus, Atletico Madrid, Chelsea"
+                      )
+                    }
+                    className="text-[10px] font-bold text-[#ff7722] hover:text-[#ff9944] underline cursor-pointer"
+                  >
+                    + Load Top 12 Clubs
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  value={tourneyClubListText}
+                  onChange={(e) => setTourneyClubListText(e.target.value)}
+                  placeholder="Leave empty for custom/fancy team names, OR enter comma-separated clubs: Real Madrid, FC Barcelona, Man City..."
+                  className="w-full bg-[#1a1a24] text-white px-3 py-2 rounded-lg border border-[#2c2c3c] text-xs focus:outline-none focus:border-[#ff5500]"
+                />
+                <p className="text-[10px] text-neutral-400 leading-relaxed">
+                  If clubs are listed, players pick one on a <strong>first-come, first-served</strong> basis (taken clubs lock automatically). If left empty, players can enter any custom/esports name.
+                </p>
+              </div>
 
               {/* Live Auction Format Specifics */}
               {tourneyMatchFormat === "auction" && (
@@ -1978,19 +1999,43 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     )}
 
+                    {tourneyClubListText.trim() ? (
+                      <div className="p-2.5 rounded bg-cyan-500/10 border border-cyan-500/30 space-y-1.5">
+                        <div className="font-bold text-cyan-300 text-[11px]">
+                          Club Selection (First-Come, First-Served)
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {tourneyClubListText
+                            .split(/[,\n]+/)
+                            .map((c) => c.trim())
+                            .filter(Boolean)
+                            .slice(0, 8)
+                            .map((c, i) => (
+                              <span
+                                key={i}
+                                className="px-2 py-0.5 rounded bg-[#12121a] border border-cyan-500/20 text-[10px] text-neutral-300"
+                              >
+                                {c}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-neutral-300">
+                        <span className="text-neutral-500 block text-[10px]">
+                          Club / Team Name (Custom / Esports Name)
+                        </span>
+                        <div className="p-1.5 bg-[#12121a] rounded border border-[#2a2a38] text-neutral-400">
+                          e.g. Phoenix Titans
+                        </div>
+                      </div>
+                    )}
+
                     {tourneyMatchFormat === "coop" && (
                       <div className="p-2.5 rounded bg-indigo-500/10 border border-indigo-500/30 space-y-2">
                         <div className="font-bold text-indigo-300">
                           Team Squad ({tourneyTeamSize} Players Required)
                         </div>
-                        {tourneyRequireTeamName && (
-                          <div className="text-neutral-300">
-                            <span className="text-neutral-500 block text-[10px]">Team Name *</span>
-                            <div className="p-1.5 bg-[#12121a] rounded border border-indigo-500/20 text-neutral-400">
-                              e.g. Phoenix Titans
-                            </div>
-                          </div>
-                        )}
                         <div className="text-[10px] text-indigo-300 font-semibold">
                           Includes {tourneyTeamSize - 1} Co-op Partner Slots (Gamer Tag, In-Game Name, Contact).
                         </div>
