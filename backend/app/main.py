@@ -41,6 +41,7 @@ from app.db.session import engine, Base
 import app.models  # Ensures all ORM models are registered with Base.metadata
 from app.api.v1 import api_router
 from app.api.v1 import auction as auction_v1
+from app.api.deps import require_boss_admin
 
 
 def run_safe_startup_migrations(engine):
@@ -589,13 +590,11 @@ def update_user_role_admin(
 @app.get("/api/admin/user-stats/{email}", tags=["boss-admin"])
 def get_user_stats(
     email: str,
-    boss_email: str = Header(None),
-    db: Session = Depends(get_db)
+    boss_user: User = Depends(require_boss_admin),
+    db: Session = Depends(get_db),
 ):
-    if boss_email != "aniruddhap626@gmail.com":
-        raise HTTPException(status_code=403, detail="Access Denied: Boss only.")
-    
-    user = db.query(User).filter(User.email == email).first()
+    from sqlalchemy import func
+    user = db.query(User).filter(func.lower(User.email) == email.strip().lower()).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     
