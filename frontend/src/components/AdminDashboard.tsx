@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { tournamentApi, matchApi, announcementApi, settingsApi, formatErrorMessage, deleteTournamentAdmin, getBossTournaments, updateTournamentStatusAdmin } from "@/lib/apiClient";
+import { tournamentApi, matchApi, announcementApi, settingsApi, chatApi, formatErrorMessage, deleteTournamentAdmin, getBossTournaments, updateTournamentStatusAdmin } from "@/lib/apiClient";
 import {
   Tournament,
   GameType,
@@ -60,6 +60,7 @@ import {
   CheckSquare,
   Upload,
   BookOpen,
+  MessageSquare,
 } from "lucide-react";
 import { RosterDocumentModal } from "@/components/RosterDocumentModal";
 import AuctionAdminModal from "@/components/AuctionAdminModal";
@@ -82,7 +83,14 @@ export const AdminDashboard: React.FC = () => {
   }, [authLoading, isAuthenticated, user, router]);
 
   // Active sub-tab in Admin Command
-  const [activeTab, setActiveTab] = useState<"tournaments" | "fixtures" | "announcements" | "registrations" | "stats">("tournaments");
+  const [activeTab, setActiveTab] = useState<"tournaments" | "fixtures" | "announcements" | "registrations" | "stats" | "tickets">("tournaments");
+
+  // Support Tickets (AI Escalations) state
+  const [supportTickets, setSupportTickets] = useState<any[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState<boolean>(false);
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<number, string>>({});
+  const [resolvingTicketId, setResolvingTicketId] = useState<number | null>(null);
+  const [ticketFilter, setTicketFilter] = useState<"ALL" | "PENDING" | "RESOLVED">("ALL");
 
   // Platform Statistics management state
   const [stats, setStats] = useState<PlatformStats | null>(null);
@@ -463,12 +471,42 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const fetchSupportTickets = useCallback(async () => {
+    setLoadingTickets(true);
+    try {
+      const data = await chatApi.getAdminTickets();
+      setSupportTickets(Array.isArray(data) ? data : []);
+    } catch {
+      // ignore silently on initial load
+    } finally {
+      setLoadingTickets(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchTournaments();
     fetchAnnouncements();
     fetchAllRegistrations();
     fetchStats();
-  }, [fetchTournaments, fetchAnnouncements, fetchAllRegistrations, fetchStats]);
+    fetchSupportTickets();
+  }, [fetchTournaments, fetchAnnouncements, fetchAllRegistrations, fetchStats, fetchSupportTickets]);
+
+  const handleResolveSupportTicket = async (ticketId: number) => {
+    const replyText = (ticketReplyDrafts[ticketId] || "").trim();
+    setResolvingTicketId(ticketId);
+    try {
+      const updated = await chatApi.updateAdminTicket(ticketId, {
+        status: "RESOLVED",
+        admin_response: replyText || "Reviewed and resolved by Admin.",
+      });
+      setSupportTickets((prev) => prev.map((t) => (t.id === ticketId ? updated : t)));
+      setSuccessMsg(`Support ticket #${ticketId} marked as RESOLVED.`);
+    } catch (err) {
+      setErrorMsg(formatErrorMessage(err, "Failed to resolve support ticket."));
+    } finally {
+      setResolvingTicketId(null);
+    }
+  };
 
   useEffect(() => {
     if (activeTab === "stats") {
@@ -1157,6 +1195,25 @@ export const AdminDashboard: React.FC = () => {
           >
             <BarChart3 className="w-3.5 h-3.5" />
             <span>Platform Statistics</span>
+          </button>
+
+          <button
+            id="admin-tab-tickets"
+            onClick={() => {
+              clearMessages();
+              setActiveTab("tickets");
+              fetchSupportTickets();
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              activeTab === "tickets"
+                ? "bg-gradient-to-r from-[#ff5500] to-[#ff2200] text-white shadow-[0_0_15px_rgba(255,85,0,0.35)]"
+                : "bg-[#16161c] text-neutral-400 hover:text-white border border-[#23232b]"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>
+              Escalated Queries ({supportTickets.filter((t) => t.status === "PENDING").length})
+            </span>
           </button>
         </div>
       </div>
@@ -3692,6 +3749,119 @@ export const AdminDashboard: React.FC = () => {
                 <span>{isDeletingTourney ? 'Archiving...' : 'Confirm Soft Delete'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* 6. Escalated AI Queries / Support Tickets */}
+      {activeTab === "tickets" && (
+        <div className="space-y-5 animate-fade-in">
+          <div className="rounded-2xl border border-[#23232b] bg-black/40 backdrop-blur-md p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+              <div>
+                <h2 className="text-lg font-black font-display text-white uppercase tracking-wide flex items-center gap-2">
+                  <MessageSquare className="h-5 w-5 text-[#ff5500]" />
+                  Escalated Player Queries (AI Forwarded)
+                </h2>
+                <p className="text-xs text-neutral-400 mt-1">
+                  Questions forwarded by the Phoenix AI Guide when staff review is required.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {(["ALL", "PENDING", "RESOLVED"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setTicketFilter(f)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border ${
+                      ticketFilter === f
+                        ? "bg-[#ff5500]/20 border-[#ff5500] text-white"
+                        : "bg-[#15151c] border-[#262632] text-neutral-400 hover:text-white"
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={fetchSupportTickets}
+                  className="px-3 py-1.5 rounded-lg bg-[#16161f] border border-[#2a2a38] text-xs font-bold text-neutral-300 hover:text-white cursor-pointer flex items-center gap-1"
+                >
+                  <RotateCw className={`h-3.5 w-3.5 ${loadingTickets ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
+              </div>
+            </div>
+
+            {supportTickets.filter((t) => ticketFilter === "ALL" || t.status === ticketFilter).length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#2a2a38] bg-[#0e0e14] p-8 text-center text-xs text-neutral-400">
+                No escalated queries found in this view.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {supportTickets
+                  .filter((t) => ticketFilter === "ALL" || t.status === ticketFilter)
+                  .map((ticket) => (
+                    <div
+                      key={ticket.id}
+                      className="rounded-xl border border-[#252532] bg-[#101017] p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-mono font-bold text-neutral-400">#{ticket.id}</span>
+                          <span className="font-bold text-white">
+                            {ticket.user_name || "Guest Competitor"}
+                          </span>
+                          <span className="text-neutral-500">•</span>
+                          <span className="text-neutral-400 text-[11px]">
+                            {ticket.created_at ? new Date(ticket.created_at).toLocaleString() : ""}
+                          </span>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                            ticket.status === "PENDING"
+                              ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                              : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                          }`}
+                        >
+                          {ticket.status}
+                        </span>
+                      </div>
+
+                      <div className="rounded-lg bg-black/40 border border-[#1f1f2a] p-3 text-sm text-neutral-200">
+                        {ticket.question}
+                      </div>
+
+                      {ticket.admin_response && (
+                        <div className="rounded-lg bg-emerald-950/20 border border-emerald-500/30 p-2.5 text-xs text-emerald-300">
+                          <strong>Admin Reply:</strong> {ticket.admin_response}
+                        </div>
+                      )}
+
+                      {ticket.status === "PENDING" && (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={ticketReplyDrafts[ticket.id] || ""}
+                            onChange={(e) =>
+                              setTicketReplyDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                            }
+                            placeholder="Write admin response or resolution note..."
+                            className="flex-1 rounded-lg border border-[#2a2a38] bg-[#16161f] px-3 py-2 text-xs text-white focus:border-[#ff5500] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={resolvingTicketId === ticket.id}
+                            onClick={() => handleResolveSupportTicket(ticket.id)}
+                            className="rounded-lg bg-gradient-to-r from-[#ff5500] to-[#ff2200] px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                          >
+                            {resolvingTicketId === ticket.id ? "Saving..." : "Resolve & Save"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         </div>
       )}
