@@ -294,9 +294,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [syncLiveProfile]);
 
-  // Dynamic live profile re-fetch on window focus
+  // Dynamic live profile re-fetch on window focus (throttled to at most once per 60s so form inputs stay smooth)
   useEffect(() => {
+    let lastSyncedAt = Date.now();
     const handleFocus = () => {
+      const now = Date.now();
+      if (now - lastSyncedAt < 60_000) return;
+      lastSyncedAt = now;
       const activeToken =
         typeof window !== "undefined" ? localStorage.getItem("phoenix_token") : null;
       if (activeToken) {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useParams } from "next/navigation";
 import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
@@ -70,6 +70,7 @@ export default function StandaloneRegisterPage() {
   const [registeredSuccess, setRegisteredSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+  const prefilledKeyRef = useRef<string | null>(null);
 
   const SAMPLE_SQUAD_PRESET = [
     "L. Messi", "C. Ronaldo", "K. Mbappe", "E. Haaland", "Vinicius Jr.",
@@ -116,7 +117,11 @@ export default function StandaloneRegisterPage() {
   }, [tournamentId]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !tournament) return;
+    const prefillKey = `${tournament.id}:${user.id}`;
+    if (prefilledKeyRef.current === prefillKey) return;
+    prefilledKeyRef.current = prefillKey;
+
     setName(user.name || "");
     setWhatsappNumber(user.whatsapp_number || "");
     setSquadName(user.name ? `${user.name}'s Squad` : "Phoenix All-Stars");

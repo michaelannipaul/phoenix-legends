@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Tournament, TournamentRegistrationPayload, RegistrationCustomField } from "@/types";
 import { useAuth } from "@/context/AuthContext";
@@ -26,9 +26,7 @@ import {
   FileText,
   ExternalLink,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import LoadingSpinner from "@/components/LoadingSpinner";
-import AnimatedArenaBg from "@/components/AnimatedArenaBg";
 
 interface TournamentRegistrationModalProps {
   isOpen: boolean;
@@ -95,6 +93,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+  const initializedKeyRef = useRef<string | null>(null);
 
   const SAMPLE_SQUAD_PRESET = [
     "L. Messi", "C. Ronaldo", "K. Mbappe", "E. Haaland", "Vinicius Jr.",
@@ -104,8 +103,18 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     "H. Kane", "M. Salah", "Pedri", "Gavi", "A. Bastoni"
   ];
 
-  // Initialize or pre-fill form fields when modal opens or user/tournament changes
+  // Initialize or pre-fill form fields ONCE per modal open + tournament (never wipe user input on background focus sync)
   useEffect(() => {
+    if (!isOpen || !tournament) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const initKey = `${tournament.id}:${user?.id || "anon"}`;
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
+
     if (isOpen && tournament) {
       setName(user?.name || "");
       setWhatsappNumber(user?.whatsapp_number || "");
@@ -319,7 +328,7 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
       whatsapp_number: whatsappNumber.trim() || undefined,
       is_available_to_play: isAvailableToPlay,
       ovr_rating: parseInt(ovrRating, 10) || 75,
-      team_name: isCoop ? teamName.trim() : undefined,
+      team_name: teamName.trim() || undefined,
       teammates: isCoop ? teammates : undefined,
       custom_responses: Object.keys(customResponses).length > 0 ? customResponses : undefined,
       payment_reference: (tournament.entry_fee || 0) > 0 ? (paymentReference.trim() || undefined) : undefined,
@@ -357,24 +366,25 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
     (!tournament.requires_squad_registration || isAuction || (squadPlayers.length >= 1 && squadPlayers.length <= 25));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2 sm:p-6 bg-black/85 backdrop-blur-md animate-fade-in">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 280, damping: 24 }}
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2 sm:p-6 bg-black/90">
+      <div
         className={`relative w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden rounded-2xl border bg-[#101015] my-auto ${
           isAuction
-            ? "border-amber-500/50 shadow-[0_0_60px_rgba(245,158,11,0.25)]"
+            ? "border-amber-500/50 shadow-[0_0_40px_rgba(245,158,11,0.2)]"
             : isCoop
-            ? "border-indigo-500/50 shadow-[0_0_60px_rgba(99,102,241,0.25)]"
-            : "border-[#ff5500]/40 shadow-[0_0_60px_rgba(255,85,0,0.3)]"
+            ? "border-indigo-500/50 shadow-[0_0_40px_rgba(99,102,241,0.2)]"
+            : "border-[#ff5500]/40 shadow-[0_0_40px_rgba(255,85,0,0.22)]"
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Animated Stadium Floodlights & Blueprint Accent */}
-        <div className="pointer-events-none absolute inset-0 z-0 opacity-25">
-          <AnimatedArenaBg showOverlayPattern={true} className="h-full w-full" />
-        </div>
+        {/* Subtle static gradient accent (GPU-safe on mobile) */}
+        <div
+          className="pointer-events-none absolute inset-0 z-0 opacity-25"
+          style={{
+            background:
+              "radial-gradient(circle at top right, rgba(255, 85, 0, 0.25), transparent 55%), radial-gradient(circle at bottom left, rgba(79, 70, 229, 0.18), transparent 55%)",
+          }}
+        />
 
         {/* Modal Header */}
         <div className="relative shrink-0 border-b border-[#22222a] p-4 sm:p-6 sm:pb-4">
@@ -1246,10 +1256,8 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
               Cancel
             </button>
 
-            <motion.button
+            <button
               type="submit"
-              whileHover={{ scale: isFormComplete && !loading ? 1.03 : 1 }}
-              whileTap={{ scale: isFormComplete && !loading ? 0.98 : 1 }}
               disabled={loading || !isFormComplete}
               className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-display text-xs font-bold uppercase tracking-wider text-white shadow-lg transition-all ${
                 isFormComplete
@@ -1282,11 +1290,11 @@ export const TournamentRegistrationModal: React.FC<TournamentRegistrationModalPr
                   <span>{tournament.entry_fee > 0 ? `Pay ₹${tournament.entry_fee} & Register` : "Confirm & Register"}</span>
                 </>
               )}
-            </motion.button>
+            </button>
           </div>
         </form>
         )}
-      </motion.div>
+      </div>
     </div>
   );
 };

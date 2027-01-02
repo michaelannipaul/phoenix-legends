@@ -25,36 +25,42 @@ export const AnimatedArenaBg: React.FC<AnimatedArenaBgProps> = ({
         {/* Base Obsidian Foundation */}
         <div className="absolute inset-0 bg-[#07070b]" />
 
-        {/* Floodlight 1: Fiery Stadium Light (Neon Orange / Amber) */}
+        {/* Lightweight static gradient for mobile phones (prevents GPU compositor black-screen crashes) */}
         <div
-          className="absolute -top-[20%] -left-[10%] h-[750px] w-[750px] rounded-full blur-[140px] opacity-40 mix-blend-screen animate-arena-floodlight-1"
+          className="absolute inset-0 md:hidden"
+          style={{
+            background:
+              "radial-gradient(circle at 15% 10%, rgba(255, 85, 0, 0.22) 0%, transparent 50%), radial-gradient(circle at 85% 35%, rgba(147, 51, 234, 0.18) 0%, transparent 55%), radial-gradient(circle at 50% 90%, rgba(255, 120, 0, 0.14) 0%, transparent 50%)",
+          }}
+        />
+
+        {/* Desktop Floodlights (hidden on mobile to prevent GPU lag/black flash) */}
+        <div
+          className="hidden md:block absolute -top-[20%] -left-[10%] h-[750px] w-[750px] rounded-full blur-[140px] opacity-40 mix-blend-screen animate-arena-floodlight-1"
           style={{
             background:
               "radial-gradient(circle, rgba(255, 85, 0, 0.55) 0%, rgba(255, 34, 0, 0.25) 45%, transparent 70%)",
           }}
         />
 
-        {/* Floodlight 2: Electric Stadium Backlight (Deep Purple / Indigo) */}
         <div
-          className="absolute top-[25%] -right-[15%] h-[800px] w-[800px] rounded-full blur-[160px] opacity-35 mix-blend-screen animate-arena-floodlight-2"
+          className="hidden md:block absolute top-[25%] -right-[15%] h-[800px] w-[800px] rounded-full blur-[160px] opacity-35 mix-blend-screen animate-arena-floodlight-2"
           style={{
             background:
               "radial-gradient(circle, rgba(147, 51, 234, 0.5) 0%, rgba(79, 70, 229, 0.25) 45%, transparent 70%)",
           }}
         />
 
-        {/* Floodlight 3: Center Pitch Spotlight (Warm Golden Neon) */}
         <div
-          className="absolute -bottom-[20%] left-[20%] h-[700px] w-[700px] rounded-full blur-[150px] opacity-30 mix-blend-screen animate-arena-floodlight-3"
+          className="hidden md:block absolute -bottom-[20%] left-[20%] h-[700px] w-[700px] rounded-full blur-[150px] opacity-30 mix-blend-screen animate-arena-floodlight-3"
           style={{
             background:
               "radial-gradient(circle, rgba(255, 120, 0, 0.45) 0%, rgba(180, 20, 50, 0.2) 50%, transparent 70%)",
           }}
         />
 
-        {/* Floodlight 4: Subtle Cyan Field Rim Light */}
         <div
-          className="absolute top-[5%] right-[25%] h-[500px] w-[500px] rounded-full blur-[140px] opacity-20 mix-blend-screen animate-arena-floodlight-4"
+          className="hidden md:block absolute top-[5%] right-[25%] h-[500px] w-[500px] rounded-full blur-[140px] opacity-20 mix-blend-screen animate-arena-floodlight-4"
           style={{
             background:
               "radial-gradient(circle, rgba(0, 229, 255, 0.35) 0%, rgba(59, 130, 246, 0.15) 50%, transparent 70%)",
@@ -63,10 +69,10 @@ export const AnimatedArenaBg: React.FC<AnimatedArenaBgProps> = ({
       </div>
 
       {/* =========================================================================
-          SUBTLE SLOW-PANNING TACTICAL PITCH BLUEPRINT & HEX NET PATTERN OVERLAY
+          SUBTLE SLOW-PANNING TACTICAL PITCH BLUEPRINT & HEX NET PATTERN OVERLAY (Desktop)
          ========================================================================= */}
       {showOverlayPattern && (
-        <div className="pointer-events-none absolute inset-0 z-0 opacity-25 mix-blend-screen overflow-hidden">
+        <div className="hidden md:block pointer-events-none absolute inset-0 z-0 opacity-25 mix-blend-screen overflow-hidden">
           {/* Tactical Pitch Blueprint SVG (Slow Pan) */}
           <div className="absolute -inset-[50px] w-[calc(100%+100px)] h-[calc(100%+100px)] animate-arena-pitch-pan">
             <svg
